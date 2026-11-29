@@ -3,12 +3,24 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 echo "Installing libcamera, PipeWire SPA plugin, GStreamer GTK3, and Realme GT7 Pro ISP stack..."
-apt-get update -qq
-DEBIAN_FRONTEND=noninteractive apt-get install -y \
-    v4l-utils i2c-tools libcamera-tools libspa-0.2-libcamera \
-    gstreamer1.0-libcamera gstreamer1.0-gtk3 gstreamer1.0-gl \
-    gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-tools \
-    python3-gi python3-gst-1.0 python3-pil python3-numpy gir1.2-gtk-3.0
+if command -v apt-get >/dev/null 2>&1; then
+    apt-get update -qq
+    DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        v4l-utils i2c-tools libcamera-tools libspa-0.2-libcamera \
+        gstreamer1.0-libcamera gstreamer1.0-gtk3 gstreamer1.0-gl \
+        gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-tools \
+        python3-gi python3-gst-1.0 python3-pil python3-numpy gir1.2-gtk-3.0 \
+        gcc libc6-dev
+elif command -v dnf >/dev/null 2>&1; then
+    dnf install -y --allowerasing \
+        v4l-utils i2c-tools libcamera libcamera-ipa libcamera-tools libcamera-gstreamer \
+        pipewire-plugin-libcamera gstreamer1-plugins-base gstreamer1-plugins-good \
+        gstreamer1-plugins-good-gtk python3-gstreamer1 python3-gobject \
+        python3-pillow python3-numpy gtk3 gcc glibc-devel
+else
+    echo "[ERROR] Neither apt-get nor dnf found." >&2
+    exit 1
+fi
 
 install -d /usr/local/share/pista-camera/ipa/simple /usr/share/libcamera/ipa/simple /usr/local/lib
 install -m 0755 "$SCRIPT_DIR/pista-camera" /usr/local/bin/pista-camera

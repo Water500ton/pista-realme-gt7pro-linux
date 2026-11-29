@@ -431,6 +431,8 @@ if [ -d "$PISTA_DIR" ]; then
         mkdir -p /usr/share/alsa/ucm2/Qualcomm/sm8750/pista /usr/share/alsa/ucm2/conf.d/sm8750 /lib/firmware/qcom/sm8750
         cp -af "$PISTA_DIR/audio/ucm2/Qualcomm/sm8750/pista/." /usr/share/alsa/ucm2/Qualcomm/sm8750/pista/
         ln -sf ../../Qualcomm/sm8750/pista/Realme-pista.conf \
+               /usr/share/alsa/ucm2/conf.d/sm8750/Realme-pista.conf
+        ln -sf ../../Qualcomm/sm8750/pista/Realme-pista.conf \
                /usr/share/alsa/ucm2/conf.d/sm8750/Realme-GT7Pro-pista-RE6018L1.conf
         if [ -f "$PISTA_DIR/audio/Realme-pista-tplg.bin" ]; then
             install -m 0644 "$PISTA_DIR/audio/Realme-pista-tplg.bin" /lib/firmware/qcom/sm8750/Realme-pista-tplg.bin || true
@@ -475,6 +477,18 @@ if [ -d "$PISTA_DIR" ]; then
         install -m 0644 "$PISTA_DIR/modem/pista-cellular.desktop" /usr/share/applications/pista-cellular.desktop
         install -m 0440 "$PISTA_DIR/modem/pista-cellular.sudoers" /etc/sudoers.d/pista-cellular
     fi
+
+    # Horae Shell-Temperature Thermal Daemon (Realme GT7 Pro 24600 curves)
+    if [ -d "$PISTA_DIR/thermal" ]; then
+        mkdir -p /usr/local/sbin /usr/local/bin /etc/systemd/system/multi-user.target.wants
+        install -m 0755 "$PISTA_DIR/thermal/pista-thermald" /usr/local/sbin/pista-thermald
+        install -m 0755 "$PISTA_DIR/thermal/pista-thermalctl" /usr/local/bin/pista-thermalctl
+        install -m 0644 "$PISTA_DIR/thermal/pista-thermald.service" /etc/systemd/system/pista-thermald.service
+        if [ ! -f /etc/pista-thermal.conf ] && [ -f "$PISTA_DIR/thermal/pista-thermal.conf" ]; then
+            install -m 0644 "$PISTA_DIR/thermal/pista-thermal.conf" /etc/pista-thermal.conf
+        fi
+        ln -sf ../pista-thermald.service /etc/systemd/system/multi-user.target.wants/pista-thermald.service
+    fi
 fi
 
 # Persist autoload module list (especially alias-less protocols/subsystems: rfcomm, bnep, hidp, uhid, rmnet, typec_ucsi)
@@ -500,13 +514,15 @@ uhid
 pci-pwrctrl-pwrseq
 ath12k_wifi7
 qcom_battmgr
+qcom-spmi-adc5-gen3
+qcom-spmi-adc-tm5-gen3
 ipa
 rmnet
 EOF
 chmod 0644 /etc/modules-load.d/pista.conf
 
 echo "=== [4/5] 加载核心内核模块并刷新 udev / systemd ==="
-PISTA_MODS="panel-realme-ab849 msm qcom_pd_mapper qcom_q6v5_pas fastrpc typec_ucsi ucsi_glink leds-qcom-flash qcom-iris ir-spi bluetooth btqca hci_uart rfcomm bnep hidp uhid pci-pwrctrl-pwrseq ath12k_wifi7 qcom_battmgr ipa rmnet"
+PISTA_MODS="panel-realme-ab849 msm qcom_pd_mapper qcom_q6v5_pas fastrpc typec_ucsi ucsi_glink leds-qcom-flash qcom-iris ir-spi bluetooth btqca hci_uart rfcomm bnep hidp uhid pci-pwrctrl-pwrseq ath12k_wifi7 qcom_battmgr qcom-spmi-adc5-gen3 qcom-spmi-adc-tm5-gen3 ipa rmnet"
 if [ "${PISTA_EARLY_BOOT:-0}" = "1" ]; then
     echo "  [EARLY-BOOT] 固件已就绪，交由 systemd-modules-load 与 systemd-udev-trigger 统一加载驱动"
 else
@@ -523,6 +539,9 @@ else
         modprobe "$mod" 2>/dev/null || true
     done
     systemctl daemon-reload 2>/dev/null || true
+    if [ -f /etc/systemd/system/pista-thermald.service ]; then
+        systemctl enable --now pista-thermald.service 2>/dev/null || true
+    fi
     udevadm control --reload-rules 2>/dev/null || true
     udevadm trigger 2>/dev/null || true
 fi

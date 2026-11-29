@@ -58,6 +58,7 @@ if command -v apt-get >/dev/null 2>&1; then
         e2fsprogs kmod openssh-server sudo libqmi-utils
 
     for pkg in firmware-qcom-soc firmware-misc-nonfree linux-firmware \
+               mesa-vulkan-drivers \
                rmtfs tqftpserv qrtr-tools \
                libspa-0.2-bluetooth libspa-0.2-libcamera libcamera-tools \
                gstreamer1.0-libcamera gstreamer1.0-gtk3 gstreamer1.0-gl \
@@ -69,7 +70,7 @@ elif command -v dnf >/dev/null 2>&1; then
     dnf makecache
 
     echo "=== [2/4] 安装 Fedora 5G 基带与全硬件依赖 ==="
-    dnf install -y \
+    dnf install -y --allowerasing \
         NetworkManager NetworkManager-tui NetworkManager-wifi wpa_supplicant iw \
         bluez pipewire pipewire-alsa pipewire-pulseaudio wireplumber alsa-ucm alsa-utils \
         v4l-utils i2c-tools iio-sensor-proxy upower \
@@ -77,11 +78,12 @@ elif command -v dnf >/dev/null 2>&1; then
         e2fsprogs kmod openssh-server sudo libqmi-utils linux-firmware
 
     for pkg in rmtfs tqftpserv qrtr \
+               mesa-vulkan-drivers \
                libcamera libcamera-ipa libcamera-tools libcamera-gstreamer \
                pipewire-plugin-libcamera \
                gstreamer1-plugins-base gstreamer1-plugins-good gstreamer1-plugins-good-gtk \
                python3-gstreamer1; do
-        dnf install -y "$pkg" 2>/dev/null || echo "[WARN] 可选包 $pkg 暂不可用，跳过"
+        dnf install -y --allowerasing "$pkg" 2>/dev/null || echo "[WARN] 可选包 $pkg 暂不可用，跳过"
     done
 else
     echo "[ERROR] 未检测到 apt-get 或 dnf，无法自动安装软件包"
@@ -201,6 +203,7 @@ systemctl restart systemd-networkd 2>/dev/null || true
 # Disable conflicting / unnecessary daemons
 systemctl disable --now ModemManager 2>/dev/null || true
 systemctl disable --now open-iscsi iscsi iscsid iscsid.socket pd-mapper 2>/dev/null || true
+systemctl mask --now rmtfs-dir.service 2>/dev/null || true
 
 systemctl daemon-reload
 systemctl enable wpa_supplicant NetworkManager 2>/dev/null || true

@@ -346,55 +346,55 @@ index dd738d1..958c23d 100644
 +					opp-hz = /bits/ 64 <1100000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L3>;
 +					opp-peak-kBps = <20832031>;
-+					qcom,opp-acd-level = <0x882a5ffd>;
++					qcom,opp-acd-level = <0x88295ffd>;
 +				};
 +
 +				opp-1050000000 {
 +					opp-hz = /bits/ 64 <1050000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_TURBO_L1>;
 +					opp-peak-kBps = <20832031>;
-+					qcom,opp-acd-level = <0x882a5ffd>;
++					qcom,opp-acd-level = <0xa8295ffd>;
 +				};
 +
 +				opp-967000000 {
 +					opp-hz = /bits/ 64 <967000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_NOM_L1>;
-+					opp-peak-kBps = <12449218>;
-+					qcom,opp-acd-level = <0x882b5ffd>;
++					opp-peak-kBps = <18597656>;
++					qcom,opp-acd-level = <0x882a5ffd>;
 +				};
 +
 +				opp-900000000 {
 +					opp-hz = /bits/ 64 <900000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_NOM>;
-+					opp-peak-kBps = <12449218>;
-+					qcom,opp-acd-level = <0x882b5ffd>;
++					opp-peak-kBps = <16500000>;
++					qcom,opp-acd-level = <0x882a5ffd>;
 +				};
 +
 +				opp-832000000 {
 +					opp-hz = /bits/ 64 <832000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L2>;
-+					opp-peak-kBps = <12449218>;
-+					qcom,opp-acd-level = <0x882b5ffd>;
++					opp-peak-kBps = <16500000>;
++					qcom,opp-acd-level = <0x882a5ffd>;
 +				};
 +
 +				opp-734000000 {
 +					opp-hz = /bits/ 64 <734000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L1>;
-+					opp-peak-kBps = <8171875>;
-+					qcom,opp-acd-level = <0xa82b5ffd>;
++					opp-peak-kBps = <12449218>;
++					qcom,opp-acd-level = <0xa82a5ffd>;
 +				};
 +
 +				opp-660000000 {
 +					opp-hz = /bits/ 64 <660000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_SVS_L0>;
 +					opp-peak-kBps = <8171875>;
-+					qcom,opp-acd-level = <0x882d5ffd>;
++					qcom,opp-acd-level = <0x882c5ffd>;
 +				};
 +
 +				opp-607000000 {
 +					opp-hz = /bits/ 64 <607000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_SVS>;
-+					opp-peak-kBps = <6074218>;
++					opp-peak-kBps = <8171875>;
 +					qcom,opp-acd-level = <0xa82e5ffd>;
 +				};
 +
@@ -402,21 +402,21 @@ index dd738d1..958c23d 100644
 +					opp-hz = /bits/ 64 <525000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_L1>;
 +					opp-peak-kBps = <6074218>;
-+					qcom,opp-acd-level = <0xc0285ffd>;
++					qcom,opp-acd-level = <0xc02e5ffd>;
 +				};
 +
 +				opp-443000000 {
 +					opp-hz = /bits/ 64 <443000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS>;
 +					opp-peak-kBps = <6074218>;
-+					qcom,opp-acd-level = <0xe02d5ffd>;
++					qcom,opp-acd-level = <0xc02e5ffd>;
 +				};
 +
 +				opp-389000000 {
 +					opp-hz = /bits/ 64 <389000000>;
 +					opp-level = <RPMH_REGULATOR_LEVEL_LOW_SVS_D0>;
-+					opp-peak-kBps = <5285156>;
-+					qcom,opp-acd-level = <0xe02f5ffd>;
++					opp-peak-kBps = <6074218>;
++					qcom,opp-acd-level = <0xc8285ffd>;
 +				};
 +
 +				opp-342000000 {
@@ -819,10 +819,9 @@ index dd738d1..958c23d 100644
  			reg = <0x0 0x15000000 0x0 0x100000>;
 diff --git a/arch/arm64/boot/dts/qcom/sm8750-realme-pista.dts b/arch/arm64/boot/dts/qcom/sm8750-realme-pista.dts
 new file mode 100644
-index 0000000..b804b20
 --- /dev/null
 +++ b/arch/arm64/boot/dts/qcom/sm8750-realme-pista.dts
-@@ -0,0 +1,1757 @@
+@@ -0,0 +1,2205 @@
 +// SPDX-License-Identifier: BSD-3-Clause
 +/*
 + * Realme GT7 Pro (pista / RMX5010) mainline DT:
@@ -1729,6 +1728,62 @@ index 0000000..b804b20
 +	status = "okay";
 +};
 +
++&pmk8550_vadc {
++	channel@44 {
++		reg = <ADC5_GEN3_AMUX1_THM_100K_PU(0)>;
++		qcom,ratiometric;
++		qcom,hw-settle-time = <200>;
++		qcom,pre-scaling = <1 1>;
++		qcom,adc-tm;
++		label = "xo-therm";
++	};
++
++	channel@144 {
++		reg = <ADC5_GEN3_AMUX1_THM_100K_PU(1)>;
++		qcom,ratiometric;
++		qcom,hw-settle-time = <200>;
++		qcom,pre-scaling = <1 1>;
++		qcom,adc-tm;
++		label = "sys-therm-2";
++	};
++
++	channel@146 {
++		reg = <ADC5_GEN3_AMUX3_THM_100K_PU(1)>;
++		qcom,ratiometric;
++		qcom,hw-settle-time = <200>;
++		qcom,pre-scaling = <1 1>;
++		qcom,adc-tm;
++		label = "sys-therm-4";
++	};
++
++	channel@147 {
++		reg = <ADC5_GEN3_AMUX4_THM_100K_PU(1)>;
++		qcom,ratiometric;
++		qcom,hw-settle-time = <200>;
++		qcom,pre-scaling = <1 1>;
++		qcom,adc-tm;
++		label = "sys-therm-5";
++	};
++
++	channel@148 {
++		reg = <ADC5_GEN3_AMUX5_THM_100K_PU(1)>;
++		qcom,ratiometric;
++		qcom,hw-settle-time = <200>;
++		qcom,pre-scaling = <1 1>;
++		qcom,adc-tm;
++		label = "sys-therm-6";
++	};
++
++	channel@14a {
++		reg = <ADC5_GEN3_AMUX1_GPIO_100K_PU(1)>;
++		qcom,ratiometric;
++		qcom,hw-settle-time = <200>;
++		qcom,pre-scaling = <1 1>;
++		qcom,adc-tm;
++		label = "sys-therm-7";
++	};
++};
++
 +&pmih0108_eusb2_repeater {
 +	vdd18-supply = <&vreg_l15b_1p8>;
 +	vdd3-supply = <&vreg_l5b_3p1>;
@@ -2302,144 +2357,535 @@ index 0000000..b804b20
 +};
 +
 +/*
-+ * Upstream sm8750.dtsi currently defines only hot (120C) and critical (125C)
-+ * trips without passive cooling-maps. Add 95C passive throttling for Adreno 830
-+ * (gpuss0..7) and Oryon CPU clusters so sustained workloads smoothly throttle
-+ * instead of hitting the 125C emergency thermal shutdown.
++ * Realme GT7 Pro (24600) kernel-level thermal safety & board thermistor zones:
++ * - Board thermistors via PMK8550/PM8550 ADC5 Gen3 (Horae inputs +
++ *   kernel failsafe on sys-therm-2 >= 55C CPU / 58C GPU->660..389MHz).
++ * - Adreno 830 gpuss0..7 junction curve aligned to official OPP ladder
++ *   (96C->967M, 100C->832M, 104C->660M, 107C->389M, 112C->min, 120C/125C).
++ * - Oryon CPU clusters passive trip at 95.5C (stock thermal-engine-v2 PID).
 + */
 +&{/thermal-zones} {
++	sys-therm-2 {
++		polling-delay-passive = <1000>;
++		polling-delay = <0>;
++		thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX1_THM_100K_PU(1)>;
++
++		trips {
++			sys_therm_2_cpu_alert: sys-therm-2-cpu-alert {
++				temperature = <55000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			sys_therm_2_gpu_alert: sys-therm-2-gpu-alert {
++				temperature = <58000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++		};
++
++		cooling-maps {
++			map0 {
++				trip = <&sys_therm_2_cpu_alert>;
++				cooling-device = <&cpu0 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>,
++						 <&cpu6 THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++			};
++			map1 {
++				trip = <&sys_therm_2_gpu_alert>;
++				cooling-device = <&gpu 6 10>;
++			};
++		};
++	};
++
++	xo-therm-thermal {
++		polling-delay-passive = <0>;
++		polling-delay = <0>;
++		thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX1_THM_100K_PU(0)>;
++
++		trips {
++			xo_therm_thermal_trip0: xo-therm-thermal-trip0 {
++				temperature = <75000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++		};
++	};
++
++	sys-therm-4 {
++		polling-delay-passive = <0>;
++		polling-delay = <0>;
++		thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX3_THM_100K_PU(1)>;
++
++		trips {
++			sys_therm_4_trip0: sys-therm-4-trip0 {
++				temperature = <75000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++		};
++	};
++
++	sys-therm-5 {
++		polling-delay-passive = <0>;
++		polling-delay = <0>;
++		thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX4_THM_100K_PU(1)>;
++
++		trips {
++			sys_therm_5_trip0: sys-therm-5-trip0 {
++				temperature = <75000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++		};
++	};
++
++	sys-therm-6 {
++		polling-delay-passive = <0>;
++		polling-delay = <0>;
++		thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX5_THM_100K_PU(1)>;
++
++		trips {
++			sys_therm_6_trip0: sys-therm-6-trip0 {
++				temperature = <75000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++		};
++	};
++
++	sys-therm-7 {
++		polling-delay-passive = <0>;
++		polling-delay = <0>;
++		thermal-sensors = <&pmk8550_vadc ADC5_GEN3_AMUX1_GPIO_100K_PU(1)>;
++
++		trips {
++			sys_therm_7_trip0: sys-therm-7-trip0 {
++				temperature = <75000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++		};
++	};
++
 +	gpuss0-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss0_alert0: gpuss0-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss0_alert1: gpuss0-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss0_alert2: gpuss0-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss0_alert3: gpuss0-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss0_alert4: gpuss0-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss0_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss0_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss0_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss0_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss0_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
 +
 +	gpuss1-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss1_alert0: gpuss1-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss1_alert1: gpuss1-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss1_alert2: gpuss1-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss1_alert3: gpuss1-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss1_alert4: gpuss1-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss1_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss1_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss1_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss1_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss1_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
 +
 +	gpuss2-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss2_alert0: gpuss2-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss2_alert1: gpuss2-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss2_alert2: gpuss2-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss2_alert3: gpuss2-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss2_alert4: gpuss2-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss2_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss2_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss2_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss2_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss2_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
 +
 +	gpuss3-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss3_alert0: gpuss3-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss3_alert1: gpuss3-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss3_alert2: gpuss3-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss3_alert3: gpuss3-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss3_alert4: gpuss3-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss3_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss3_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss3_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss3_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss3_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
 +
 +	gpuss4-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss4_alert0: gpuss4-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss4_alert1: gpuss4-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss4_alert2: gpuss4-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss4_alert3: gpuss4-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss4_alert4: gpuss4-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss4_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss4_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss4_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss4_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss4_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
 +
 +	gpuss5-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss5_alert0: gpuss5-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss5_alert1: gpuss5-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss5_alert2: gpuss5-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss5_alert3: gpuss5-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss5_alert4: gpuss5-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss5_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss5_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss5_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss5_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss5_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
 +
 +	gpuss6-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss6_alert0: gpuss6-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss6_alert1: gpuss6-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss6_alert2: gpuss6-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss6_alert3: gpuss6-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss6_alert4: gpuss6-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss6_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss6_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss6_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss6_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss6_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
 +
 +	gpuss7-thermal {
-+		polling-delay-passive = <10>;
++		polling-delay-passive = <250>;
 +		trips {
 +			gpuss7_alert0: gpuss7-alert0 {
-+				temperature = <95000>;
++				temperature = <96000>;
 +				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss7_alert1: gpuss7-alert1 {
++				temperature = <100000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss7_alert2: gpuss7-alert2 {
++				temperature = <104000>;
++				hysteresis = <2000>;
++				type = "passive";
++			};
++			gpuss7_alert3: gpuss7-alert3 {
++				temperature = <107000>;
++				hysteresis = <3000>;
++				type = "passive";
++			};
++			gpuss7_alert4: gpuss7-alert4 {
++				temperature = <112000>;
++				hysteresis = <4000>;
 +				type = "passive";
 +			};
 +		};
 +		cooling-maps {
 +			map0 {
 +				trip = <&gpuss7_alert0>;
-+				cooling-device = <&gpu THERMAL_NO_LIMIT THERMAL_NO_LIMIT>;
++				cooling-device = <&gpu 0 2>;
++			};
++			map1 {
++				trip = <&gpuss7_alert1>;
++				cooling-device = <&gpu 2 4>;
++			};
++			map2 {
++				trip = <&gpuss7_alert2>;
++				cooling-device = <&gpu 4 6>;
++			};
++			map3 {
++				trip = <&gpuss7_alert3>;
++				cooling-device = <&gpu 6 10>;
++			};
++			map4 {
++				trip = <&gpuss7_alert4>;
++				cooling-device = <&gpu 10 THERMAL_NO_LIMIT>;
 +			};
 +		};
 +	};
@@ -2448,8 +2894,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu0_0_alert0: cpu-0-0-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2465,8 +2911,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu0_1_alert0: cpu-0-1-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2482,8 +2928,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu0_2_alert0: cpu-0-2-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2499,8 +2945,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu0_3_alert0: cpu-0-3-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2516,8 +2962,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu0_4_alert0: cpu-0-4-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2533,8 +2979,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu0_5_alert0: cpu-0-5-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2550,8 +2996,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu1_0_alert0: cpu-1-0-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2567,8 +3013,8 @@ index 0000000..b804b20
 +		polling-delay-passive = <100>;
 +		trips {
 +			cpu1_1_alert0: cpu-1-1-0-alert0 {
-+				temperature = <95000>;
-+				hysteresis = <2000>;
++				temperature = <95500>;
++				hysteresis = <2500>;
 +				type = "passive";
 +			};
 +		};
@@ -2579,4 +3025,5 @@ index 0000000..b804b20
 +			};
 +		};
 +	};
++
 +};

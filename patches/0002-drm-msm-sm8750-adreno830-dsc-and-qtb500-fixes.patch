@@ -1,10 +1,14 @@
-Subject: [PATCH 2/5] drm/msm: sm8750: add Adreno 830 catalog, DSC fixes, and QTB500 sync
+Subject: [PATCH 2/5] drm/msm: sm8750: add Adreno 830 catalog, GPU tuning, DSC fixes, and QTB500 sync
 
-- Add Adreno 830 (0x44050000) register catalog in a6xx_catalog.c
+- Add Adreno 830 (0x44050000) register catalog in a6xx_catalog.c with stock ACV perfmode_bw (6074218 kB/s)
+- Lower GPU devfreq polling interval to 25 ms in msm_gpu_devfreq.c for 120 Hz display responsiveness
 - Use RGB888 CMD DST format for RGB101010+DSC and program
   STREAM0_SLICE_WIDTH = bytes_per_pkt in dsi_host.c
 - Read SM8750 mdp_hf_qtb (0x017d0000) on MDSS enable to prevent DSI
   command-mode DMA wedge after warm reset
+- Power on DSI PHY runtime PM/regulator during probe and enable DIGTOP+REFGEN
+  (plus LDO/dividers and lock-fail cleanup) in dsi_phy_7nm.c to eliminate
+  probe-time DSI PLL(0) lock failures and clock refcount warnings
 ---
 diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
 --- a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c
@@ -316,7 +320,7 @@ diff --git a/drivers/gpu/drm/msm/adreno/a6xx_catalog.c b/drivers/gpu/drm/msm/adr
 +					.name = "ACV",
 +					.fixed = true,
 +					.perfmode = BIT(2),
-+					.perfmode_bw = 8171875,
++					.perfmode_bw = 6074218,
 +				},
 +				{ /* sentinel */ },
 +			},
@@ -443,3 +447,183 @@ diff --git a/drivers/gpu/drm/msm/msm_mdss.c b/drivers/gpu/drm/msm/msm_mdss.c
  	/* TODO: x1e8: Add reg_bus_bw with real value */
  	{ .compatible = "qcom,x1e80100-mdss", .data = &data_153k6 },
  	{}
+diff --git a/drivers/gpu/drm/msm/msm_gpu_devfreq.c b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
+--- a/drivers/gpu/drm/msm/msm_gpu_devfreq.c
++++ b/drivers/gpu/drm/msm/msm_gpu_devfreq.c
+@@ -121,7 +121,7 @@
+ 
+ static struct devfreq_dev_profile msm_devfreq_profile = {
+ 	.timer = DEVFREQ_TIMER_DELAYED,
+-	.polling_ms = 50,
++	.polling_ms = 25,
+ 	.target = msm_devfreq_target,
+ 	.get_dev_status = msm_devfreq_get_dev_status,
+ 	.get_cur_freq = msm_devfreq_get_cur_freq,
+
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy.c
+@@ -695,18 +695,37 @@
+ 	if (ret < 0)
+ 		return dev_err_probe(dev, ret, "Unable to get iface clk\n");
+ 
++	ret = pm_runtime_resume_and_get(dev);
++	if (ret)
++		return dev_err_probe(dev, ret, "Unable to resume DSI PHY\n");
++
++	ret = regulator_bulk_enable(phy->cfg->num_regulators, phy->supplies);
++	if (ret) {
++		pm_runtime_put_sync(dev);
++		return dev_err_probe(dev, ret, "Unable to enable DSI PHY supplies\n");
++	}
++
+ 	if (phy->cfg->ops.pll_init) {
+ 		ret = phy->cfg->ops.pll_init(phy);
+-		if (ret)
++		if (ret) {
++			regulator_bulk_disable(phy->cfg->num_regulators, phy->supplies);
++			pm_runtime_put_sync(dev);
+ 			return dev_err_probe(dev, ret,
+ 					     "PLL init failed; need separate clk driver\n");
++		}
+ 	}
+ 
+ 	ret = devm_of_clk_add_hw_provider(dev, of_clk_hw_onecell_get,
+ 				     phy->provided_clocks);
+-	if (ret)
++	if (ret) {
++		regulator_bulk_disable(phy->cfg->num_regulators, phy->supplies);
++		pm_runtime_put_sync(dev);
+ 		return dev_err_probe(dev, ret,
+ 				     "Failed to register clk provider\n");
++	}
++
++	regulator_bulk_disable(phy->cfg->num_regulators, phy->supplies);
++	pm_runtime_put_sync(dev);
+ 
+ 	return 0;
+ }
+diff --git a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+--- a/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
++++ b/drivers/gpu/drm/msm/dsi/phy/dsi_phy_7nm.c
+@@ -413,9 +413,14 @@
+ 	} /* else: == 0 */
+ 
+ 	data = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
+-	data &= ~DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
++	data &= ~(DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
++		  DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB);
+ 	writel(0, pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
+ 	writel(data, pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
++	if ((pll->phy->cfg->quirks & DSI_PHY_7NM_QUIRK_V4_3) ||
++	    (pll->phy->cfg->quirks & DSI_PHY_7NM_QUIRK_V5_2) ||
++	    (pll->phy->cfg->quirks & DSI_PHY_7NM_QUIRK_V7_2))
++		writel(0x0, pll->phy->base + REG_DSI_7nm_PHY_CMN_GLBL_DIGTOP_SPARE10);
+ 	spin_unlock_irqrestore(&pll->pll_enable_lock, flags);
+ 	ndelay(250);
+ }
+@@ -433,7 +438,8 @@
+ 	}
+ 
+ 	data = readl(pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
+-	data |= DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
++	data |= DSI_7nm_PHY_CMN_CTRL_0_DIGTOP_PWRDN_B |
++		DSI_7nm_PHY_CMN_CTRL_0_PLL_SHUTDOWNB;
+ 	writel(data, pll->phy->base + REG_DSI_7nm_PHY_CMN_CTRL_0);
+ 
+ 	writel(0xc0, pll->phy->pll_base + REG_DSI_7nm_PHY_PLL_SYSTEM_MUXES);
+@@ -491,15 +497,79 @@
+ 	wmb(); /* Ensure that the reset is deasserted */
+ }
+ 
++static int dsi_7nm_phy_ensure_refgen(struct msm_dsi_phy *phy)
++{
++	u32 status;
++	int ret;
++
++	if (!(phy->cfg->quirks & (DSI_PHY_7NM_QUIRK_V4_3 |
++				  DSI_PHY_7NM_QUIRK_V5_2 |
++				  DSI_PHY_7NM_QUIRK_V7_2)))
++		return 0;
++
++	if (readl(phy->base + REG_DSI_7nm_PHY_CMN_PHY_STATUS) & BIT(0))
++		return 0;
++
++	writel(0x1, phy->base + REG_DSI_7nm_PHY_CMN_GLBL_DIGTOP_SPARE10);
++	udelay(500);
++
++	ret = readl_poll_timeout_atomic(phy->base + REG_DSI_7nm_PHY_CMN_PHY_STATUS,
++					status, (status & BIT(0)), 5, 1000);
++	if (ret)
++		pr_err("DSI PLL(%d) refgen not ready, status=0x%08x\n",
++		       phy->id, status);
++	return ret;
++}
++
++static void dsi_7nm_pll_ensure_ldo(struct msm_dsi_phy *phy)
++{
++	if (!(phy->cfg->quirks & DSI_PHY_7NM_QUIRK_V7_2))
++		return;
++
++	if (readl(phy->base + REG_DSI_7nm_PHY_CMN_VREG_CTRL_0))
++		return;
++
++	writel(0x04, phy->base + REG_DSI_7nm_PHY_CMN_CTRL_4);
++	writel(phy->cphy_mode ? 0x57 : 0x56,
++	       phy->base + REG_DSI_7nm_PHY_CMN_VREG_CTRL_0);
++	writel(phy->cphy_mode ? 0x41 : 0x19,
++	       phy->base + REG_DSI_7nm_PHY_CMN_VREG_CTRL_1);
++}
++
+ static int dsi_pll_7nm_vco_prepare(struct clk_hw *hw)
+ {
+ 	struct dsi_pll_7nm *pll_7nm = to_pll_7nm(hw);
+ 	int rc;
+ 
++	rc = dsi_7nm_phy_ensure_refgen(pll_7nm->phy);
++	if (rc)
++		return rc;
++	if (pll_7nm->slave) {
++		rc = dsi_7nm_phy_ensure_refgen(pll_7nm->slave->phy);
++		if (rc) {
++			if (pll_7nm->phy->cfg->quirks & (DSI_PHY_7NM_QUIRK_V4_3 |
++							 DSI_PHY_7NM_QUIRK_V5_2 |
++							 DSI_PHY_7NM_QUIRK_V7_2))
++				writel(0x0, pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_GLBL_DIGTOP_SPARE10);
++			return rc;
++		}
++	}
++
+ 	dsi_pll_enable_pll_bias(pll_7nm);
+ 	if (pll_7nm->slave)
+ 		dsi_pll_enable_pll_bias(pll_7nm->slave);
+ 
++	dsi_7nm_pll_ensure_ldo(pll_7nm->phy);
++	if (pll_7nm->slave)
++		dsi_7nm_pll_ensure_ldo(pll_7nm->slave->phy);
++
++	if ((readl(pll_7nm->phy->pll_base + REG_DSI_7nm_PHY_PLL_DECIMAL_DIV_START_1) & 0xff) == 0) {
++		writel(0x00, pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
++		dsi_pll_7nm_vco_set_rate(hw,
++					 pll_7nm->vco_current_rate ?: pll_7nm->phy->cfg->min_pll_rate,
++					 VCO_REF_CLK_RATE);
++	}
++
+ 	/* Start PLL */
+ 	writel(BIT(0), pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
+ 
+@@ -535,7 +605,14 @@
+ 	if (pll_7nm->slave)
+ 		writel(0x1, pll_7nm->slave->phy->base + REG_DSI_7nm_PHY_CMN_RBUF_CTRL);
+ 
++	return 0;
++
+ error:
++	writel(0, pll_7nm->phy->base + REG_DSI_7nm_PHY_CMN_PLL_CNTRL);
++	dsi_pll_disable_pll_bias(pll_7nm);
++	if (pll_7nm->slave)
++		dsi_pll_disable_pll_bias(pll_7nm->slave);
++	wmb();
+ 	return rc;
+ }
+ 

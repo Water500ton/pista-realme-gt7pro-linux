@@ -1,0 +1,433 @@
+#!/usr/bin/env python3
+"""Realme GT7 Pro (pista / 24600) official Horae shell-temp thermal daemon."""
+
+import argparse
+import collections
+import glob
+import json
+import os
+import signal
+import sys
+import time
+
+CONF_PATH = "/etc/pista-thermal.conf"
+STATE_PATH = "/run/pista-thermald.json"
+POLL_SEC = 1.0
+
+VALID_MODES = ("balanced", "gt", "bench")
+DEFAULT_MODE = "gt"
+
+# Exact horae.conf thresholds (milli-degC) and corresponding tempGear (-1..20)
+UP_THRESHOLDS_MC = [
+    25000, 27000, 29000, 31000, 33000, 35000, 37000, 39000, 40000, 41000,
+    43000, 45000, 47000, 49000, 51000, 53000, 55000, 57000, 59000, 61000, 63000,
+]
+DN_THRESHOLDS_MC = [
+    23000, 25000, 27000, 29000, 31000, 33000, 35000, 37000, 39000, 40000,
+    41000, 43000, 45000, 47000, 49000, 51000, 53000, 55000, 57000, 59000, 61000,
+]
+
+# Official 24600 curves from sys_thermal_control_config.xml / _gt.xml:
+#   mode -> sorted list of (min_gear, cpu_silver_kHz, cpu_prime_kHz, gpu_Hz)
+#   -1 means unlimited (hardware maximum)
+PROFILES = {
+    "balanced": [
+        (-1, -1, -1, -1),
+        (1, 2784000, 3283200, -1),
+        (5, 2400000, 1689600, -1),
+        (8, 2227200, 1689600, -1),
+        (9, 1785600, 1689600, 832000000),
+        (10, 1555200, 1401600, 734000000),
+        (11, 1363200, 1401600, 660000000),
+        (12, 1363200, 1017600, 607000000),
+        (13, 960000, 1017600, 525000000),
+        (14, 960000, 1017600, 389000000),
+    ],
+    "gt": [
+        (-1, -1, -1, -1),
+        (12, -1, -1, 660000000),
+        (13, 2784000, 3283200, 607000000),
+        (14, 1996800, 1689600, 525000000),
+        (15, 1555200, 1401600, 389000000),
+    ],
+    "bench": [
+        (-1, -1, -1, -1),
+        (13, 1152000, 1017600, 525000000),
+        (14, 1152000, 1017600, 389000000),
+    ],
+}
+
+# Exact project 24600 Horae fitting equations (horae_target.conf, units: mdegC)
+HORAE_COEFFS = {
+    "front": (0.218660, -0.536470, 0.106520, 0.550990, 0.593440, 1093.83577),
+    "frame": (0.062239, -0.905471, 0.089100, 0.889594, 0.741497, 2561.70422),
+    "back":  (0.190458, -0.091965, -0.386716, 0.534466, 0.743660, -768.95661),
+}
+
+SANITY_MIN_MC = 5000
+SANITY_MAX_MC = 95000
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def read_int(path):
+    txt = read_text(path)
+    if txt is None:
+        return None
+    try:
+        return int(txt)
+    except ValueError:
+        return None
+
+
+def write_int(path, value):
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(f"{value}\n")
+        return True
+    except OSError:
+        return False
+
+
+def load_mode(conf_path=CONF_PATH):
+    txt = read_text(conf_path)
+    if not txt:
+        return DEFAULT_MODE
+    for raw in txt.splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line.startswith("MODE="):
+            mode = line.split("=", 1)[1].strip().strip("\"'").lower()
+            if mode in VALID_MODES:
+                return mode
+    return DEFAULT_MODE
+
+
+def discover_thermal_zones():
+    """Map thermal zone type -> temp sysfs path."""
+    zones = {}
+    for tz in sorted(glob.glob("/sys/class/thermal/thermal_zone*")):
+        t = read_text(os.path.join(tz, "type"))
+        if t:
+            zones[t] = os.path.join(tz, "temp")
+    return zones
+
+
+def discover_battery_temp_path():
+    for preferred in ("qcom-battmgr-bat", "battery"):
+        p = f"/sys/class/power_supply/{preferred}/temp"
+        if os.path.exists(p):
+            return p
+    for ps in sorted(glob.glob("/sys/class/power_supply/*")):
+        if read_text(os.path.join(ps, "type")) == "Battery":
+            p = os.path.join(ps, "temp")
+            if os.path.exists(p):
+                return p
+    return None
+
+
+def discover_cpu_policies():
+    """Return {'silver': [...], 'prime': [...]} cpufreq policy dicts."""
+    policies = {"silver": [], "prime": []}
+    for pdir in sorted(glob.glob("/sys/devices/system/cpu/cpufreq/policy*")):
+        rel = read_text(os.path.join(pdir, "related_cpus")) or ""
+        cpus = set(rel.split())
+        avail_txt = read_text(os.path.join(pdir, "scaling_available_frequencies")) or ""
+        avail = sorted({int(x) for x in avail_txt.split() if x.isdigit()})
+        hw_max = read_int(os.path.join(pdir, "cpuinfo_max_freq")) or (avail[-1] if avail else None)
+        entry = {
+            "dir": pdir,
+            "max_path": os.path.join(pdir, "scaling_max_freq"),
+            "cur_path": os.path.join(pdir, "scaling_cur_freq"),
+            "avail": avail,
+            "hw_max": hw_max,
+        }
+        if "6" in cpus or "7" in cpus or os.path.basename(pdir) == "policy6":
+            policies["prime"].append(entry)
+        else:
+            policies["silver"].append(entry)
+    return policies
+
+
+def discover_gpu_devfreq():
+    for d in sorted(glob.glob("/sys/class/devfreq/*")):
+        name = os.path.basename(d)
+        if "gpu" in name or name.startswith("3d00000"):
+            avail_txt = read_text(os.path.join(d, "available_frequencies")) or ""
+            avail = sorted({int(x) for x in avail_txt.split() if x.isdigit()})
+            return {
+                "dir": d,
+                "max_path": os.path.join(d, "max_freq"),
+                "cur_path": os.path.join(d, "cur_freq"),
+                "avail": avail,
+                "hw_max": avail[-1] if avail else 1100000000,
+            }
+    return None
+
+
+def sane_temp(val_mc):
+    return val_mc is not None and SANITY_MIN_MC <= val_mc <= SANITY_MAX_MC
+
+
+def eval_horae_surfaces(batt, btb, s2, s5, s6):
+    surfaces = {}
+    for key, (c_b, c_btb, c_2, c_5, c_6, c_0) in HORAE_COEFFS.items():
+        surfaces[key] = int(round(c_b * batt + c_btb * btb + c_2 * s2 + c_5 * s5 + c_6 * s6 + c_0))
+    return surfaces
+
+
+def compute_shell_temps(sensors):
+    """Compute front/frame/back/shell in mdegC with tiered fallback."""
+    batt = sensors.get("battery")
+    btb = sensors.get("svooc-mos-btb-thermal")
+    s2 = sensors.get("sys-therm-2")
+    s5 = sensors.get("sys-therm-5")
+    s6 = sensors.get("sys-therm-6")
+
+    core_valid = all(sane_temp(v) for v in (batt, s2, s5, s6))
+    if core_valid and sane_temp(btb) and abs(btb - batt) < 25000:
+        surfaces = eval_horae_surfaces(batt, btb, s2, s5, s6)
+        shell = max(surfaces.values())
+        return "horae_24600", surfaces, shell
+
+    if core_valid:
+        btb_est = int(round(0.5 * (batt + s2)))
+        surfaces = eval_horae_surfaces(batt, btb_est, s2, s5, s6)
+        lo = min(batt, s2, s5, s6) - 3000
+        hi = max(batt, s2, s5, s6) + 3000
+        surfaces = {k: max(lo, min(hi, v)) for k, v in surfaces.items()}
+        shell = max(surfaces.values())
+        return "horae_24600_no_btb", surfaces, shell
+
+    if sane_temp(s6):
+        shell = s6 - 2000
+        return "board_fallback", {"front": shell, "frame": shell, "back": shell}, shell
+
+    if sane_temp(s2):
+        shell = s2
+        return "board_fallback", {"front": shell, "frame": shell, "back": shell}, shell
+
+    if sane_temp(batt):
+        return "battery_fallback", {"front": batt, "frame": batt, "back": batt}, batt
+
+    return "unavailable", {}, None
+
+
+def step_gear(shell_mc, cur_idx=None):
+    """Advance or seed horae.conf hysteresis index (idx 0..21 => gear -1..20)."""
+    if shell_mc is None:
+        return 0, -1
+    if cur_idx is None:
+        idx = 0
+        while idx < len(UP_THRESHOLDS_MC) and shell_mc >= UP_THRESHOLDS_MC[idx]:
+            idx += 1
+        return idx, idx - 1
+
+    idx = cur_idx
+    while idx < len(UP_THRESHOLDS_MC) and shell_mc >= UP_THRESHOLDS_MC[idx]:
+        idx += 1
+    while idx > 0 and shell_mc < DN_THRESHOLDS_MC[idx - 1]:
+        idx -= 1
+    return idx, idx - 1
+
+
+def select_limits(mode, gear):
+    table = PROFILES.get(mode, PROFILES[DEFAULT_MODE])
+    chosen = table[0]
+    for row in table:
+        if gear >= row[0]:
+            chosen = row
+    return chosen[1], chosen[2], chosen[3]
+
+
+def snap_freq(target, avail):
+    if target < 0 or not avail:
+        return target
+    le = [f for f in avail if f <= target]
+    return le[-1] if le else avail[0]
+
+
+class ThermalDaemon:
+    def __init__(self, dry_run=False):
+        self.dry_run = dry_run
+        self.running = True
+        self.reload_requested = False
+        self.mode = load_mode()
+        self.gear_idx = None
+        self.smooth_win = collections.deque(maxlen=3)
+        self.last_written = {}
+
+        self.zones = discover_thermal_zones()
+        self.batt_path = discover_battery_temp_path()
+        self.cpu_policies = discover_cpu_policies()
+        self.gpu_df = discover_gpu_devfreq()
+
+    def handle_signal(self, signum, _frame):
+        if signum == signal.SIGHUP:
+            self.reload_requested = True
+        else:
+            self.running = False
+
+    def read_all_sensors(self):
+        # Re-discover if any ADC zones were missing initially (delayed module load)
+        if "sys-therm-2" not in self.zones:
+            self.zones = discover_thermal_zones()
+        if self.batt_path is None:
+            self.batt_path = discover_battery_temp_path()
+
+        out = {}
+        if self.batt_path:
+            raw_b = read_int(self.batt_path)
+            if raw_b is not None:
+                out["battery"] = raw_b * 100
+        for name in (
+            "sys-therm-2", "sys-therm-3", "sys-therm-4", "sys-therm-5",
+            "sys-therm-6", "sys-therm-7", "xo-therm-thermal", "svooc-mos-btb-thermal",
+        ):
+            if name in self.zones:
+                val = read_int(self.zones[name])
+                if val is not None:
+                    out[name] = val
+
+        gpuss = [
+            read_int(path)
+            for tname, path in self.zones.items()
+            if tname.startswith("gpuss")
+        ]
+        gpuss = [v for v in gpuss if v is not None]
+        if gpuss:
+            out["gpuss_max"] = max(gpuss)
+        return out
+
+    def apply_limits(self, cpu0_req, cpu6_req, gpu_req):
+        if not self.cpu_policies["silver"] and not self.cpu_policies["prime"]:
+            self.cpu_policies = discover_cpu_policies()
+        if self.gpu_df is None:
+            self.gpu_df = discover_gpu_devfreq()
+
+        applied = {"cpu0_khz": cpu0_req, "cpu6_khz": cpu6_req, "gpu_hz": gpu_req}
+
+        for pol in self.cpu_policies["silver"]:
+            val = pol["hw_max"] if cpu0_req < 0 else snap_freq(cpu0_req, pol["avail"])
+            applied["cpu0_khz"] = -1 if cpu0_req < 0 else val
+            if val is not None and not self.dry_run and self.last_written.get(pol["max_path"]) != val:
+                if write_int(pol["max_path"], val):
+                    self.last_written[pol["max_path"]] = val
+
+        for pol in self.cpu_policies["prime"]:
+            val = pol["hw_max"] if cpu6_req < 0 else snap_freq(cpu6_req, pol["avail"])
+            applied["cpu6_khz"] = -1 if cpu6_req < 0 else val
+            if val is not None and not self.dry_run and self.last_written.get(pol["max_path"]) != val:
+                if write_int(pol["max_path"], val):
+                    self.last_written[pol["max_path"]] = val
+
+        if self.gpu_df:
+            gpu_val = 0 if gpu_req < 0 else snap_freq(gpu_req, self.gpu_df["avail"])
+            applied["gpu_hz"] = -1 if gpu_req < 0 else gpu_val
+            p = self.gpu_df["max_path"]
+            if not self.dry_run and self.last_written.get(p) != gpu_val:
+                if write_int(p, gpu_val):
+                    self.last_written[p] = gpu_val
+
+        return applied
+
+    def restore_limits(self):
+        if self.dry_run:
+            return
+        for group in ("silver", "prime"):
+            for pol in self.cpu_policies[group]:
+                if pol["hw_max"] is not None:
+                    write_int(pol["max_path"], pol["hw_max"])
+        if self.gpu_df:
+            write_int(self.gpu_df["max_path"], 0)
+        self.last_written.clear()
+
+    def write_state(self, model, sensors, surfaces, raw_shell, smooth_shell, gear, applied):
+        gpu_cur = read_int(self.gpu_df["cur_path"]) if self.gpu_df else None
+        cpu0_cur = read_int(self.cpu_policies["silver"][0]["cur_path"]) if self.cpu_policies["silver"] else None
+        cpu6_cur = read_int(self.cpu_policies["prime"][0]["cur_path"]) if self.cpu_policies["prime"] else None
+        state = {
+            "timestamp": time.time(),
+            "mode": self.mode,
+            "model": model,
+            "sensors_mc": sensors,
+            "surfaces_mc": surfaces,
+            "shell_raw_mc": raw_shell,
+            "shell_smooth_mc": smooth_shell,
+            "temp_gear": gear,
+            "limits": applied,
+            "live": {
+                "cpu0_cur_khz": cpu0_cur,
+                "cpu6_cur_khz": cpu6_cur,
+                "gpu_cur_hz": gpu_cur,
+                "gpu_hw_max_hz": self.gpu_df["hw_max"] if self.gpu_df else None,
+            },
+        }
+        if self.dry_run:
+            return state
+        tmp = f"{STATE_PATH}.tmp"
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(state, f, sort_keys=True)
+            os.replace(tmp, STATE_PATH)
+        except OSError:
+            pass
+        return state
+
+    def tick(self):
+        if self.reload_requested:
+            self.reload_requested = False
+            new_mode = load_mode()
+            if new_mode != self.mode:
+                self.mode = new_mode
+                self.gear_idx = None
+
+        sensors = self.read_all_sensors()
+        model, surfaces, raw_shell = compute_shell_temps(sensors)
+        if raw_shell is not None:
+            self.smooth_win.append(raw_shell)
+            smooth_shell = int(round(sum(self.smooth_win) / len(self.smooth_win)))
+        else:
+            smooth_shell = None
+
+        self.gear_idx, gear = step_gear(smooth_shell, self.gear_idx)
+        cpu0_req, cpu6_req, gpu_req = select_limits(self.mode, gear)
+        applied = self.apply_limits(cpu0_req, cpu6_req, gpu_req)
+        return self.write_state(model, sensors, surfaces, raw_shell, smooth_shell, gear, applied)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Realme GT7 Pro (pista) Horae thermal daemon")
+    parser.add_argument("--once", action="store_true", help="Run a single sample/apply tick and exit")
+    parser.add_argument("--dry-run", action="store_true", help="Do not modify sysfs or /run state")
+    args = parser.parse_args()
+
+    daemon = ThermalDaemon(dry_run=args.dry_run)
+    if args.once:
+        state = daemon.tick()
+        print(json.dumps(state, indent=2, sort_keys=True))
+        return 0
+
+    signal.signal(signal.SIGHUP, daemon.handle_signal)
+    signal.signal(signal.SIGTERM, daemon.handle_signal)
+    signal.signal(signal.SIGINT, daemon.handle_signal)
+
+    try:
+        while daemon.running:
+            daemon.tick()
+            for _ in range(10):
+                if not daemon.running or daemon.reload_requested:
+                    break
+                time.sleep(POLL_SEC / 10.0)
+    finally:
+        daemon.restore_limits()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

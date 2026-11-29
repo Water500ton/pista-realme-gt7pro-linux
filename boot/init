@@ -194,21 +194,22 @@ EOF
                         [ -x /mnt/root/lib/systemd/systemd ] && INIT_BIN="/lib/systemd/systemd"
                         log "iSCSI  : Debian rootfs ready on $ROOT_DEV -> switch_root $INIT_BIN!"
 
-                        # Auto-sync kernel modules to Debian rootfs whenever kernel or display/audio/BT/USB/sensor modules change
+                        # Auto-sync kernel modules non-destructively (merged-/usr safe) whenever kernel or modules change
                         KVER=$(uname -r)
-                        KSTAMP="$(uname -v):$(sha256sum "/lib/modules/$KVER/kernel/drivers/gpu/drm/panel/panel-realme-ab849.ko" "/lib/modules/$KVER/kernel/drivers/gpu/drm/msm/msm.ko" "/lib/modules/$KVER/kernel/sound/soc/codecs/snd-soc-wcd939x.ko" "/lib/modules/$KVER/kernel/drivers/bluetooth/hci_uart.ko" "/lib/modules/$KVER/kernel/drivers/bluetooth/btqca.ko" "/lib/modules/$KVER/kernel/drivers/usb/typec/ucsi/ucsi_glink.ko" "/lib/modules/$KVER/kernel/drivers/power/supply/qcom_battmgr.ko" "/lib/modules/$KVER/kernel/drivers/misc/fastrpc.ko" 2>/dev/null | tr '\n' ';')"
-                        if [ "$(cat "/mnt/root/lib/modules/$KVER/.pista-ver" 2>/dev/null)" != "$KSTAMP" ]; then
-                            log "iSCSI  : syncing /lib/modules/$KVER into Debian rootfs..."
-                            rm -rf "/mnt/root/lib/modules/$KVER"
-                            mkdir -p "/mnt/root/lib/modules"
-                            cp -a "/lib/modules/$KVER" "/mnt/root/lib/modules/"
-                            echo "$KSTAMP" > "/mnt/root/lib/modules/$KVER/.pista-ver"
+                        MOD_ROOT="/mnt/root/lib/modules"
+                        [ -d /mnt/root/usr/lib/modules ] && MOD_ROOT="/mnt/root/usr/lib/modules"
+                        KSTAMP="$(uname -v):$(sha256sum "/lib/modules/$KVER/modules.dep" "/lib/modules/$KVER/kernel/drivers/gpu/drm/panel/panel-realme-ab849.ko" "/lib/modules/$KVER/kernel/drivers/gpu/drm/msm/msm.ko" "/lib/modules/$KVER/kernel/drivers/iio/adc/qcom-spmi-adc5-gen3.ko" "/lib/modules/$KVER/kernel/drivers/thermal/qcom/qcom-spmi-adc-tm5-gen3.ko" "/lib/modules/$KVER/kernel/drivers/media/platform/qcom/camss/qcom-camss.ko" "/lib/modules/$KVER/kernel/drivers/media/i2c/ak7375.ko" "/lib/modules/$KVER/kernel/drivers/media/i2c/imx882.ko" "/lib/modules/$KVER/kernel/drivers/media/i2c/imx906.ko" "/lib/modules/$KVER/kernel/sound/soc/codecs/snd-soc-wcd939x.ko" "/lib/modules/$KVER/kernel/drivers/bluetooth/hci_uart.ko" "/lib/modules/$KVER/kernel/drivers/bluetooth/btqca.ko" "/lib/modules/$KVER/kernel/drivers/usb/typec/ucsi/ucsi_glink.ko" "/lib/modules/$KVER/kernel/drivers/power/supply/qcom_battmgr.ko" "/lib/modules/$KVER/kernel/drivers/misc/fastrpc.ko" 2>/dev/null | tr '\n' ';')"
+                        if [ -d "/lib/modules/$KVER" ] && [ "$(cat "$MOD_ROOT/$KVER/.pista-ver" 2>/dev/null)" != "$KSTAMP" ]; then
+                            log "iSCSI  : syncing /lib/modules/$KVER into $MOD_ROOT/$KVER ..."
+                            mkdir -p "$MOD_ROOT/$KVER"
+                            cp -af "/lib/modules/$KVER/." "$MOD_ROOT/$KVER/"
+                            echo "$KSTAMP" > "$MOD_ROOT/$KVER/.pista-ver"
                         fi
 
                         # Switch Debian GPU config to unified native msm (DPU1+DSI0+Adreno 830)
                         mkdir -p /mnt/root/etc/modprobe.d /mnt/root/etc/modules-load.d
                         echo "# Unified native msm KMS (DPU1+DSI0) + Adreno 830" > /mnt/root/etc/modprobe.d/pista-gpu.conf
-                        printf "panel-realme-ab849\nmsm\nqcom_pd_mapper\nqrtr_smd\nqcom_q6v5_pas\nfastrpc\npinctrl-sm8650-lpass-lpi\nsnd-soc-lpass-va-macro\nsnd-soc-lpass-rx-macro\nsnd-soc-lpass-tx-macro\nsoundwire-qcom\nsnd-soc-wcd939x-sdw\nsnd-soc-wcd939x\nsnd-soc-tfa9874\nsnd-soc-sc8280xp\ntypec_ucsi\nucsi_glink\nleds-qcom-flash\nqcom-iris\nir-spi\nbluetooth\nbtqca\nhci_uart\nrfcomm\nbnep\nhidp\nuhid\n" > /mnt/root/etc/modules-load.d/pista.conf
+                        printf "panel-realme-ab849\nmsm\nqcom_pd_mapper\nqrtr_smd\nqcom_q6v5_pas\nfastrpc\npinctrl-sm8650-lpass-lpi\nsnd-soc-lpass-va-macro\nsnd-soc-lpass-rx-macro\nsnd-soc-lpass-tx-macro\nsoundwire-qcom\nsnd-soc-wcd939x-sdw\nsnd-soc-wcd939x\nsnd-soc-tfa9874\nsnd-soc-sc8280xp\ntypec_ucsi\nucsi_glink\nleds-qcom-flash\nqcom-iris\nir-spi\nbluetooth\nbtqca\nhci_uart\nrfcomm\nbnep\nhidp\nuhid\nqcom-spmi-adc5-gen3\nqcom-spmi-adc-tm5-gen3\n" > /mnt/root/etc/modules-load.d/pista.conf
                         if [ -d /usr/share/pista-audio ]; then
                             mkdir -p /mnt/root/lib/firmware/qcom/sm8750 \
                                      /mnt/root/usr/share/alsa/ucm2/Qualcomm/sm8750/pista \

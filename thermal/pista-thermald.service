@@ -1,0 +1,13 @@
+[Unit]
+Description=Realme GT7 Pro (pista) Official Horae Shell-Temperature Thermal Daemon
+After=systemd-modules-load.service local-fs.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/pista-thermald
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,140 @@
+#!/usr/bin/env python3
+"""Control and inspect Realme GT7 Pro (pista) Horae thermal policy."""
+
+import json
+import os
+import subprocess
+import sys
+
+CONF_PATH = "/etc/pista-thermal.conf"
+STATE_PATH = "/run/pista-thermald.json"
+VALID_MODES = ("balanced", "gt", "bench")
+
+
+def fmt_c(val_mc):
+    return f"{val_mc / 1000.0:.2f}°C" if val_mc is not None else "N/A"
+
+
+def fmt_freq_khz(val):
+    if val is None:
+        return "N/A"
+    if val < 0:
+        return "unlimited"
+    return f"{val / 1000.0:.0f} MHz"
+
+
+def fmt_freq_hz(val):
+    if val is None:
+        return "N/A"
+    if val < 0:
+        return "unlimited"
+    return f"{val / 1e6:.0f} MHz"
+
+
+def read_conf_mode():
+    try:
+        with open(CONF_PATH, "r", encoding="utf-8") as f:
+            for raw in f:
+                line = raw.split("#", 1)[0].strip()
+                if line.startswith("MODE="):
+                    return line.split("=", 1)[1].strip().strip("\"'").lower()
+    except OSError:
+        pass
+    return "gt"
+
+
+def show_status():
+    conf_mode = read_conf_mode()
+    if not os.path.exists(STATE_PATH):
+        print(f"pista-thermald 未运行或无状态文件 ({STATE_PATH})，当前配置模式: {conf_mode}")
+        return 0
+    try:
+        with open(STATE_PATH, "r", encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, json.JSONDecodeError) as e:
+        print(f"读取状态失败: {e}", file=sys.stderr)
+        return 1
+
+    sensors = st.get("sensors_mc", {})
+    surfaces = st.get("surfaces_mc", {})
+    limits = st.get("limits", {})
+    live = st.get("live", {})
+
+    print(f"Mode        : {st.get('mode')} (config: {conf_mode})")
+    print(f"Model       : {st.get('model')} | tempGear: {st.get('temp_gear')}")
+    print(
+        "Horae Shell : "
+        f"smooth={fmt_c(st.get('shell_smooth_mc'))} (raw={fmt_c(st.get('shell_raw_mc'))}) | "
+        f"front={fmt_c(surfaces.get('front'))} frame={fmt_c(surfaces.get('frame'))} back={fmt_c(surfaces.get('back'))}"
+    )
+    print(
+        "Sensors     : "
+        f"batt={fmt_c(sensors.get('battery'))} "
+        f"btb={fmt_c(sensors.get('svooc-mos-btb-thermal'))} "
+        f"s2={fmt_c(sensors.get('sys-therm-2'))} "
+        f"s5={fmt_c(sensors.get('sys-therm-5'))} "
+        f"s6={fmt_c(sensors.get('sys-therm-6'))} "
+        f"gpuss_max={fmt_c(sensors.get('gpuss_max'))}"
+    )
+    other = [
+        f"{k}={fmt_c(sensors[k])}"
+        for k in ("xo-therm-thermal", "sys-therm-3", "sys-therm-4", "sys-therm-7")
+        if k in sensors
+    ]
+    if other:
+        print("Board Extra : " + " ".join(other))
+    print(
+        "Limits      : "
+        f"CPU0/Silver={fmt_freq_khz(limits.get('cpu0_khz'))} "
+        f"CPU6/Prime={fmt_freq_khz(limits.get('cpu6_khz'))} "
+        f"GPU={fmt_freq_hz(limits.get('gpu_hz'))}"
+    )
+    print(
+        "Live Clocks : "
+        f"CPU0={fmt_freq_khz(live.get('cpu0_cur_khz'))} "
+        f"CPU6={fmt_freq_khz(live.get('cpu6_cur_khz'))} "
+        f"GPU={fmt_freq_hz(live.get('gpu_cur_hz'))}"
+    )
+    return 0
+
+
+def set_mode(mode):
+    mode = mode.strip().lower()
+    if mode not in VALID_MODES:
+        print(f"无效模式 '{mode}'，可选: {', '.join(VALID_MODES)}", file=sys.stderr)
+        return 2
+    if os.geteuid() != 0:
+        print("切换温控模式需要 root 权限，请使用 sudo", file=sys.stderr)
+        return 1
+
+    content = (
+        "# Realme GT7 Pro (pista / 24600) Horae thermal policy mode\n"
+        "# Valid values: balanced, gt, bench\n"
+        f"MODE={mode}\n"
+    )
+    tmp = f"{CONF_PATH}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        f.write(content)
+    os.replace(tmp, CONF_PATH)
+
+    subprocess.run(
+        ["systemctl", "reload-or-restart", "pista-thermald.service"],
+        check=False,
+    )
+    import time
+    time.sleep(1.1)
+    return show_status()
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] == "status":
+        return show_status()
+    if args[0] == "set" and len(args) == 2:
+        return set_mode(args[1])
+    print("用法: pista-thermalctl [status | set <balanced|gt|bench>]", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

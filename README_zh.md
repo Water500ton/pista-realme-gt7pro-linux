@@ -13,7 +13,7 @@
 | 子系统 | 组件 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | **SoC / CPU** | Snapdragon 8 Elite (8× Oryon, SM8750) | 可用 | 全部 8 核心在线，14.2 GiB 可用内存，SCMI DVFS（`scmi-cpufreq` 3.53 GHz / 4.09+ GHz），`qcom-tsens` 温控 |
-| **显示（原生 KMS）** | DPU 12.0 + DSI0 + 三星 Eco² OLED Plus `AB849_P_1_A0022` | 可用 | **1264×2780 @ 120Hz**，DSC 1.2（10bpc→8bpp，2 slices/pkt），与 Adreno 830 零拷贝合成，原生 MIPI DCS 背光调节；京东方 `AB849_P_3` 面板可通过 `panel_realme_ab849.boe_p3=1` 启用 |
+| **显示（原生 KMS）** | DPU 12.0 + DSI0 + 三星 Eco² OLED Plus `AB849_P_1_A0022` | 可用 | **1264×2780 @ 120Hz**，DSC 1.2（10bpc→8bpp，2 slices/pkt），与 Adreno 830 零拷贝合成，原生 MIPI DCS 背光调节，包含开机阶段 DSI PHY/PLL 与时钟引用计数花屏修复（`patches/0002` + `0003`）；京东方 `AB849_P_3` 面板可通过 `panel_realme_ab849.boe_p3=1` 启用 |
 | **GPU** | Adreno 830 (`0x44050000`, `msm`) | 可用 | GMU v5.1.25 + Mesa 26 Freedreno/Turnip，devfreq 最高 1100 MHz（`simple_ondemand` / `performance`），支持温控降频（需使用从本人手机提取并已签名的 `gen80000_zap.mbn`） |
 | **触控屏** | Synaptics S3910（SPI4 上的 `syna_tcm2`） | 可用 | 多点触控已在 Weston 与 KDE Plasma 6 中实机验证 |
 | **Wi-Fi 7** | Qualcomm FastConnect 7900 / WCN7860（`peach`，PCI `17cb:110e`） | 可用 | `ath12k_wifi7`，开机时从设备自身的 `modem_a` 分区只读提取并暂存固件 |
@@ -30,6 +30,7 @@
 | **NPU（Hexagon V79 CDSP）** | `remoteproc_cdsp`（`qcom,sm8650-cdsp-pas`）+ `nsp_noc` + `fastrpc`（`/dev/fastrpc-cdsp`） | 可用 | Hexagon **V79**（`0x8c79`）、**6× 128-byte HVX** 向量引擎、**8 MiB VTCM** SRAM、9 个 SMMU 计算上下文以及 **Unsigned PD** 计算已通过 DMA-BUF（`fastrpc_shell_unsigned_3`）端到端实机验证；需用户本机已签名的 `cdsp.mbn`/`cdsp_dtb.mbn` + `dsp_a/cdsp/` |
 | **5G 基带（MPSS + IPA v5.5）** | `remoteproc_mpss`（`qcom,sm8750-mpss-pas`）+ SM8750 **IPA v5.5**（`qcom,sm8750-ipa`, `rmnet_ipa0` + `rmnet.ko` QMAPv5）+ EFS 安全沙盒 `rmtfs` + `tqftpserv` | 可用 | **5G NR SA（`n78` 100 MHz）** 与 **4G LTE** 实网注册、**双物理 USIM 卡槽** 以及端到端 **蜂窝 IPv4 数据网络**（`ping` 延迟 **28.8 ms** RTT + 数 MB HTTP 下载，开启 QMAPv5 硬件聚合与校验和卸载，0 错误 / 0 丢包）已与激活状态的 Wi-Fi 7（`wlan0`）、ADSP、CDSP 并发实机验证。采用纯内存 EFS/NV 沙盒（`/var/lib/pista-rmtfs`，绝不写入 UFS EFS/NV 分区）。*说明：* `modem/pista-cellular.py` 负责干净的 DPM/WDA/WDS QMAPv5 拉起（上游 `ModemManager 1.24.2` 存在双卡双待误报 SIM 卡热插拔的 quirk）；QMI LOC 服务（`16 v2`）已在线（`standalone` / 引擎锁已解锁），SM8750 GNSS 事件注册仍处于 WIP 状态。 |
 | **相机（全部 4 颗传感器 + 双闭环自动对焦 + 计算摄影 ISP）** | SM8750 **CAMSS**（`csid-980`, `vfe-gen4`, CSIPHY v2.3.0 D-PHY 4-lane 与 **原生 C-PHY 3-trio**）+ `camcc` + `cambistmclkcc` + `cci0`/`cci1` + PM8010M/N + **Sony IMX906**（50MP 主摄广角, C-PHY）+ **AK7377** 对焦马达、**Sony IMX882 / LYT-600**（50MP 3× 潜望长焦, C-PHY）+ **AK7316** 对焦马达、**Sony IMX355**（8MP 超广角, D-PHY）、**Sony IMX471**（16MP 前置, D-PHY） | 可用 | 全部 4 颗传感器均已通过 `v4l2-ctl`、**`libcamera v0.7.2` + Adreno 830 GPU SoftISP** 完成实机验证，配套 **逐传感器标定调优 YAML**（全 4 颗传感器启用 `BlackLevel` + 多色温 3×3 CCM，后置 **30 fps** / 前置 **58 fps**）、PipeWire（`libspa-0.2-libcamera`）以及 4 镜头触控友好型 GTK3 相机应用 [`camera/pista-camera`](camera/pista-camera)，提供 **原厂 EEPROM 标定的闭环自动对焦**（约 0.6s 流水线式 BAF 风格 CDAF/CAF + 点按对焦 + 手动对焦滑块）及完整的 **计算摄影 ISP**（[`camera/pista_photo_isp.py`](camera/pista_photo_isp.py)：**3 帧/6 帧 MFNR** 多帧对齐降噪及 FFT 对齐与运动拒绝、**3-EV 包围曝光拉普拉斯金字塔 Mertens HDR**、**单机原厂 17×13 EEPROM LSC 镜头阴影校正**、**局部色调映射 LTM + 胶片感 S 曲线**、**YCbCr 色噪抑制 + 无光晕多尺度锐化 ASF**，以及完整智能手机 EXIF）。无需任何专有固件。 |
+| **温控系统（官方 `24600` Horae 曲线）** | `qcom-spmi-adc5-gen3` + `qcom-spmi-adc-tm5-gen3` + `pista-thermald` | 可用 | 接入 6 路 PMK8550/PM8550 主板热敏电阻（`xo-therm`、`sys-therm-2/4/5/6/7`）、内核安全保护档位（`gpuss0..7` 5 档 `96/100/104/107/112°C`、CPU `95.5°C`、`sys-therm-2` `55/58°C` 兜底）及用户态 Horae 壳温守护进程 [`thermal/pista-thermald`](thermal/pista-thermald) + [`thermal/pista-thermalctl`](thermal/pista-thermalctl)，支持 `balanced`、**`gt`** *(默认)* 与 `bench` 三档切换 |
 | **振动马达 / NFC** | PMIH0108 高压线性马达、NXP NFC | WIP | 暂未启用 |
 
 ---
@@ -98,7 +99,14 @@
 │   └── pack_esp_fat16.py                                      # 生成适配 recovery_b 的 100 MiB UFS-4K 原生扇区 FAT16 ESP 镜像
 ├── scripts/
 │   ├── apply_patches.sh                                       # 将 patches/0001..0012 应用到 Linux 7.3.6 源码树
-│   └── build_kernel.sh                                        # 编译 ARM64 Image.efi、pista.dtb 与内核模块
+│   ├── build_kernel.sh                                        # 编译 ARM64 Image.efi、pista.dtb 与内核模块
+│   ├── pista-install-pkgs.sh                                  # 跨发行版（Ubuntu/Debian/Fedora）硬件依赖一键安装脚本
+│   └── pista-setup-firmware.sh                                # 自动提取固件、安装 udev/systemd 单元及温控守护进程
+├── thermal/
+│   ├── pista-thermald                                         # 官方 GT7 Pro (24600) Horae 壳温动态调控守护进程
+│   ├── pista-thermalctl                                       # 温控状态查看与模式切换工具 (balanced | gt | bench)
+│   ├── pista-thermald.service                                 # pista-thermald systemd 服务单元
+│   └── pista-thermal.conf                                     # 温控策略配置文件（默认 MODE=gt）
 └── tools/
     ├── pista-kvm-recv.py                                      # 手机端 uinput USB 游戏键盘/鼠标接收器
     └── pista-kvm-send.py                                      # 宿主机 evdev -> TCP 发送端（支持 ScrollLock / RCtrl+RAlt 切换）
@@ -117,6 +125,8 @@
 7. **SM8750 相机子系统与 TLMM I2C 强上拉（`patches/0010` + `sm8750-realme-pista.dts`）**：在 `pinctrl-sm8750.c`（`PINGROUP`）中新增 `.i2c_pull_bit = 13`，并在 `cci0_0_default`（`gpio113`/`gpio114`）配置 `bias-pull-up = <2200>`，确保 1 MHz CCI0 I2C0 与 IMX355 稳定通信；将 CSIPHY2 与 CSIPHY4 的 0.9V 供电映射到 `vreg_l3i_0p88`（其余 CSIPHY0/1/3/5 使用 `vreg_l1f_0p88`）；将 `cci1` 仅绑定至 `cci1_0`，避免与 `gpio164` 上的右扬声器功放复位脚冲突；为 `cci0`/`cci1` 设置 `37.5 MHz` 指定时钟；为 `imx471.c` 增加 OF 匹配、`vdig`/`vio` 电源及 `V4L2_SEL_TGT_CROP` 修复；并在 `camss.c` 中独立异步绑定各个传感器。
 8. **原生 SM8750 MIPI C-PHY 3-Trio 与 PM8010N `smpd1` 1100 mV 上限修复（`patches/0011` + `sm8750-realme-pista.dts`）**：为 `qcom-camss` 增加完整的 3-trio MIPI C-PHY 支持（`V4L2_MBUS_CSI2_CPHY`、`bus-type = <1>`、`camss-csid-980.c` `CSI2_RX_CFG0_PHY_TYPE_SEL = BIT(24)`、SM8750 CSIPHY v2.3.0 3PH 的 `0x1000=0x01` 进入复位 / `0x108c=0x0e` / `0x1014=0x2a` / 1.5–2.0 Gsps CDR 与 settle 参数 / `0x1000=0x0e` 退出复位时序，以及 `csiphy_timer` 时钟速率限幅），并提供面向 Sony IMX906（50MP 主摄广角，`1634.4 Msps`）和 Sony IMX882 / LYT-600（50MP 3× 潜望长焦，`1632.0 Msps`）的干净 V4L2 子设备驱动。尤为关键的是：Realme GT7 Pro（`pista`）的 `PM8010N` `VIN_L1_L2` 在 AOP VRM 中父级供电为 `smpd1`（`vreg_s1d_0p97`，硬件上限 `1100 mV`）而非 `smpi7`；配置 `vdd-l1-l2-supply = <&vreg_s1d_0p97>` 并将 `vreg_l1n_1p1` 设为 `1096000 uV`（`pmic5_nldo502` 不超过 `1100 mV` 的精确 8 mV 步进档位），可彻底避免点亮 IMX882 `vdig` 时因越界触发 AOP `ERR_FATAL` 硬重启（`PS_HOLD`）（相比之下，SM8750 MTP 的 `1104000 uV` 超出 `smpd1` 1100 mV 上限 4 mV）。
 9. **闭环 VCM 自动对焦（`patches/0012` + `camera/pista-camera`）**：在主线 `ak7375.c` 基础上扩展支持 `asahi-kasei,ak7377`（`cci0_i2c1 @ 0x0c`，`vreg_l3n_2p8` 2.8V，IMX906 主摄广角）及 `asahi-kasei,ak7316`（`cci1_i2c0 @ 0x2d`，`vreg_l7n_3p1` 3.1V，IMX882 3× 潜望长焦，包含设置模式解锁初始化 `0xae=0x3b -> 0x09=0x00 -> 0xae=0x00`、中心 `512` 归位与防震步进），并通过 `lens-focus` 关联以便 `libcamera` 发现。`pista-camera --calibrate-eeprom` 会从每台设备的 `GT24P128G` EEPROM（`0x50`，偏移 `0x0092..0x0097`）读取原厂近焦/无穷远/中焦 DAC 标定数据写入 `/etc/pista-camera-af.json`，驱动受高通 BAF 启发的双频带（Tenengrad + Modified Laplacian）两帧流水线粗/细抛物线自动对焦引擎，支持连续自动对焦（CAF）、点按对焦与标定手动对焦。
+10. **开机阶段 DSI PHY/PLL 概率花屏与时钟引用计数修复（`patches/0002` + `patches/0003`）**：将三星私有 `0x9e` PPS 命令与 DPU/`0x0a` 动态生成的 PPS（`slice_height = 20`）保持完全一致、为面板开关序列加锁并将 `MIPI_DCS_SET_DISPLAY_ON` 延后至 `enable()` 阶段发送，同时修复 `dsi_phy_7nm.c` probe 期间 runtime PM / 电源与 `DIGTOP`+`REFGEN` 使能顺序及锁相失败清理逻辑，彻底消除冷/热启动概率性花屏与 PLL 时钟引用计数告警。
+11. **Realme GT7 Pro（`24600`）官方双层 Horae 温控复刻（`patches/0001` + `configs/pista_defconfig` + `thermal/`）**：启用 `CONFIG_QCOM_SPMI_ADC5_GEN3=m` 与 `CONFIG_QCOM_SPMI_ADC_TM5_GEN3=m` 导出 6 路板级热敏电阻（`xo-therm-thermal`、`sys-therm-2/4/5/6/7`），将 `gpuss0..7-thermal` 对齐官方 OPP 设为主动 5 档（`96/100/104/107/112°C` + `120/125°C` 保护），CPU 簇对齐 `95.5°C` 并挂接 `sys-therm-2`（`55/58°C`）内核级兜底限频，用户态 `pista-thermald` 按原厂 `24600` Horae 壳温拟合系数及迟滞档位（`tempGear -1..20`）实时调控频率。可通过 `sudo pista-thermalctl status` 查看壳温与主板传感器状态，或通过 `sudo pista-thermalctl set <balanced|gt|bench>` 随时切换档位（默认 `gt`）。
 
 ---
 
