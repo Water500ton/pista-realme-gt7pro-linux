@@ -55,7 +55,7 @@ if command -v apt-get >/dev/null 2>&1; then
         bluez pipewire pipewire-alsa pipewire-pulse wireplumber alsa-ucm-conf alsa-utils \
         v4l-utils i2c-tools iio-sensor-proxy upower \
         gcc libc6-dev python3-gi python3-numpy python3-pil gir1.2-gtk-3.0 \
-        e2fsprogs kmod openssh-server sudo libqmi-utils
+        e2fsprogs kmod openssh-server sudo libqmi-utils modemmanager
 
     for pkg in firmware-qcom-soc firmware-misc-nonfree linux-firmware \
                mesa-vulkan-drivers \
@@ -75,7 +75,7 @@ elif command -v dnf >/dev/null 2>&1; then
         bluez pipewire pipewire-alsa pipewire-pulseaudio wireplumber alsa-ucm alsa-utils \
         v4l-utils i2c-tools iio-sensor-proxy upower \
         gcc glibc-devel python3-gobject python3-numpy python3-pillow gtk3 \
-        e2fsprogs kmod openssh-server sudo libqmi-utils linux-firmware
+        e2fsprogs kmod openssh-server sudo libqmi-utils ModemManager linux-firmware
 
     for pkg in rmtfs tqftpserv qrtr \
                mesa-vulkan-drivers \
@@ -167,10 +167,11 @@ rm -f /etc/NetworkManager/conf.d/99-pista-iscsi.conf
 : > /etc/NetworkManager/conf.d/10-globally-managed-devices.conf
 chmod 0644 /etc/NetworkManager/conf.d/10-globally-managed-devices.conf
 
-# Keep usb0 (172.16.42.1) and cellular rmnet* out of NetworkManager; explicitly manage Wi-Fi
+# Keep usb0 (172.16.42.1) and IMS-private rmnet_ims* out of NetworkManager;
+# let NetworkManager + ModemManager manage Wi-Fi and cellular data (rmnet_ipa0 / qmapmux*) natively
 cat > /etc/NetworkManager/conf.d/99-pista-usb0.conf << 'EOF'
 [device-pista-usb0]
-match-device=interface-name:usb0;interface-name:rmnet*
+match-device=interface-name:usb0;interface-name:rmnet_ims*
 managed=0
 
 [device-pista-wifi]
@@ -201,7 +202,6 @@ fi
 systemctl restart systemd-networkd 2>/dev/null || true
 
 # Disable conflicting / unnecessary daemons
-systemctl disable --now ModemManager 2>/dev/null || true
 systemctl disable --now open-iscsi iscsi iscsid iscsid.socket pd-mapper 2>/dev/null || true
 systemctl mask --now rmtfs-dir.service 2>/dev/null || true
 
@@ -210,7 +210,8 @@ systemctl enable wpa_supplicant NetworkManager 2>/dev/null || true
 systemctl restart wpa_supplicant 2>/dev/null || true
 systemctl restart NetworkManager 2>/dev/null || true
 
-for svc in qrtr-ns rmtfs tqftpserv bluetooth pista-bt-bdaddr hexagonrpcd iio-sensor-proxy; do
+for svc in qrtr-ns rmtfs tqftpserv pista-mpss-boot ModemManager pista-imsd pista-voiced \
+           bluetooth pista-bt-bdaddr hexagonrpcd iio-sensor-proxy; do
     systemctl enable --now "$svc" 2>/dev/null || true
 done
 

@@ -1,0 +1,13 @@
+[Unit]
+Description=Realme GT7 Pro SM8750 Voice Call Manager & AudioReach VCPM Audio Router
+After=pista-mpss-boot.service ModemManager.service pista-imsd.service sound.target
+Wants=pista-mpss-boot.service pista-imsd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pista-voiced
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

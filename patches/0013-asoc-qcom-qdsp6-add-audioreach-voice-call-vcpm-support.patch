@@ -1,0 +1,601 @@
+From: Water500ton <Water500ton@users.noreply.github.com>
+Subject: [PATCH 13/13] ASoC: qcom: qdsp6: add AudioReach VCPM cellular voice call support
+
+Add upstream AudioReach Voice Call Process Manager (VCPM) support to the
+Qualcomm Q6APM / AudioReach ASoC driver for SM8750 (Realme GT7 Pro) and
+compatible AudioReach SoCs:
+
+- Add AudioReach Voice Call module IDs (`VOCODER_TX_EP`, `VOCODER_RX_EP`,
+  `VOICE_TX_PROC`, `VOICE_RX_PROC`, `VOICE_TX_VTM`, `VOICE_RX_OUT`,
+  `VOICE_RX_PP`, `VOICE_RX_SYNC`) and static VCPM module (`miid = 4`)
+  parameters (`VCPM_PARAM_ID_SUBGRAPH_CONFIG = 0x08001162`,
+  `VCPM_PROP_ID_MODULE_INFO = 0x080011B2`, `VCPM_PARAM_ID_VSID = 0x080011BC`)
+  verified against stock SM8750 ACDB (`MTP_acdb_cal.acdb`) and PAL.
+- Automatically append `VCPM_PARAM_ID_SUBGRAPH_CONFIG` role mappings inside
+  `audioreach_alloc_graph_pkt()` when a subgraph uses
+  `APM_SUB_GRAPH_SID_AUDIO_VOICE_CALL (3)` (leaving non-voice HiFi graphs
+  byte-for-byte unchanged).
+- Add `audioreach_vcpm_set_vsid()`, `q6apm_set_voice_vsid()`, and ALSA
+  kcontrol `"Voice Call VSID"` (`Voice1`, `Voice2`, `VoLTE1`, `VoLTE2`) for
+  Dual-SIM CS and VoLTE/VoNR cellular voice sessions.
+- Support hostless voice call PCMs in `q6apm-dai.c` (skipping DSP SHMEM
+  mapping/fragments and enabling `channels_min = 1` for 8/16/32/48 kHz voice).
+
+---
+diff --git a/sound/soc/qcom/qdsp6/audioreach.c b/sound/soc/qcom/qdsp6/audioreach.c
+--- a/sound/soc/qcom/qdsp6/audioreach.c	2026-11-23 15:44:24.000000000 +0800
++++ b/sound/soc/qcom/qdsp6/audioreach.c	2026-12-06 21:11:10.925577877 +0800
+@@ -479,10 +479,104 @@
+ 	}
+ }
+ 
++static uint32_t audioreach_vcpm_role_for_module(uint32_t module_id,
++						uint32_t direction)
++{
++	if (direction == 1) { /* TX */
++		switch (module_id) {
++		case MODULE_ID_PLACEHOLDER_ENCODER:
++			return VCPM_MOD_TYPE_VOICE_ENC;
++		case MODULE_ID_VOCODER_TX_EP:
++			return VCPM_MOD_TYPE_VOC_TX_EP;
++		case MODULE_ID_VOICE_TX_VTM:
++			return VCPM_MOD_TYPE_VOICE_TX_VTM;
++		case MODULE_ID_VOICE_TX_PROC:
++			return VCPM_MOD_TYPE_VOICE_TX_PROC;
++		default:
++			return 0;
++		}
++	}
++
++	/* RX */
++	switch (module_id) {
++	case MODULE_ID_PLACEHOLDER_DECODER:
++		return VCPM_MOD_TYPE_VOICE_DEC;
++	case MODULE_ID_VOCODER_RX_EP:
++		return VCPM_MOD_TYPE_VOC_RX_EP;
++	case MODULE_ID_VOICE_RX_OUT:
++		return VCPM_MOD_TYPE_VOICE_RX_OUT;
++	case MODULE_ID_VOICE_RX_PROC:
++		return VCPM_MOD_TYPE_VOICE_RX_PROC;
++	case MODULE_ID_VOICE_RX_PP:
++		return VCPM_MOD_TYPE_VOICE_RX_PP;
++	default:
++		return 0;
++	}
++}
++
++static int audioreach_vcpm_sg_role_count(const struct audioreach_sub_graph *sg)
++{
++	struct audioreach_container *container;
++	struct audioreach_module *module;
++	int count = 0;
++
++	if (sg->scenario_id != APM_SUB_GRAPH_SID_AUDIO_VOICE_CALL)
++		return 0;
++
++	list_for_each_entry(container, &sg->container_list, node) {
++		list_for_each_entry(module, &container->modules_list, node) {
++			if (audioreach_vcpm_role_for_module(module->module_id,
++							    sg->direction))
++				count++;
++		}
++	}
++
++	return count;
++}
++
++static void *audioreach_populate_vcpm_sg(void *p,
++					 const struct audioreach_sub_graph *sg,
++					 int role_count)
++{
++	struct vcpm_sg_cfg_hdr *cfg = p;
++	struct audioreach_container *container;
++	struct audioreach_module *module;
++	size_t block_sz = ALIGN(struct_size(cfg, prop.entries, role_count), 8);
++	int idx = 0;
++
++	cfg->param_data.module_instance_id = VCPM_MODULE_INSTANCE_ID;
++	cfg->param_data.param_id = VCPM_PARAM_ID_SUBGRAPH_CONFIG;
++	cfg->param_data.param_size = block_sz - APM_MODULE_PARAM_DATA_SIZE;
++	cfg->param_data.error_code = 0;
++
++	cfg->num_sub_graphs = 1;
++	cfg->sub_graph_id = sg->sub_graph_id;
++	cfg->num_props = 1;
++	cfg->prop.prop_id = VCPM_PROP_ID_MODULE_INFO;
++	cfg->prop.prop_size = sizeof(uint32_t) +
++			      role_count * sizeof(struct vcpm_mod_info_entry);
++	cfg->prop.num_modules = role_count;
++
++	list_for_each_entry(container, &sg->container_list, node) {
++		list_for_each_entry(module, &container->modules_list, node) {
++			uint32_t role = audioreach_vcpm_role_for_module(
++					module->module_id, sg->direction);
++			if (!role)
++				continue;
++			cfg->prop.entries[idx].role_id = role;
++			cfg->prop.entries[idx].module_instance_id =
++							module->instance_id;
++			idx++;
++		}
++	}
++
++	return p + block_sz;
++}
++
+ void *audioreach_alloc_graph_pkt(struct q6apm *apm,
+ 				 const struct audioreach_graph_info *info)
+ {
+-	int payload_size, sg_sz, cont_sz, ml_sz, mp_sz, mc_sz;
++	int payload_size, sg_sz, cont_sz, ml_sz, mp_sz, mc_sz, vcpm_sz = 0;
+ 	struct apm_module_param_data  *param_data;
+ 	struct apm_container_params *cont_params;
+ 	struct audioreach_container *container;
+@@ -510,7 +604,16 @@
+ 		num_connections++;
+ 
+ 	list_for_each_entry(sgs, sg_list, node) {
++		int vcpm_roles;
++
+ 		num_sub_graphs++;
++		vcpm_roles = audioreach_vcpm_sg_role_count(sgs);
++		if (vcpm_roles > 0) {
++			struct vcpm_sg_cfg_hdr *vcpm_hdr;
++
++			vcpm_sz += ALIGN(struct_size(vcpm_hdr, prop.entries,
++						     vcpm_roles), 8);
++		}
+ 		list_for_each_entry(container, &sgs->container_list, node) {
+ 			num_containers++;
+ 			num_modules += container->num_modules;
+@@ -532,7 +635,7 @@
+ 	mp_sz = APM_MOD_PROP_PSIZE(mprop, num_modules);
+ 	mc_sz =	APM_MOD_CONN_PSIZE(mcon, num_connections);
+ 
+-	payload_size = sg_sz + cont_sz + ml_sz + mp_sz + mc_sz;
++	payload_size = sg_sz + cont_sz + ml_sz + mp_sz + mc_sz + vcpm_sz;
+ 	pkt = audioreach_alloc_apm_cmd_pkt(payload_size, APM_CMD_GRAPH_OPEN, 0);
+ 	if (IS_ERR(pkt))
+ 		return pkt;
+@@ -586,10 +689,40 @@
+ 
+ 	audioreach_populate_graph(apm, info, &params, sg_list, num_sub_graphs);
+ 
++	if (vcpm_sz > 0) {
++		list_for_each_entry(sgs, sg_list, node) {
++			int vcpm_roles = audioreach_vcpm_sg_role_count(sgs);
++
++			if (vcpm_roles > 0)
++				p = audioreach_populate_vcpm_sg(p, sgs, vcpm_roles);
++		}
++	}
++
+ 	return pkt;
+ }
+ EXPORT_SYMBOL_GPL(audioreach_alloc_graph_pkt);
+ 
++int audioreach_vcpm_set_vsid(struct q6apm *apm, uint32_t vsid)
++{
++	int payload_size = ALIGN(sizeof(struct vcpm_vsid_cfg), 8);
++	struct vcpm_vsid_cfg *cfg;
++	struct gpr_pkt *pkt __free(kfree) =
++		audioreach_alloc_apm_cmd_pkt(payload_size, APM_CMD_SET_CFG, 0);
++
++	if (IS_ERR(pkt))
++		return PTR_ERR(pkt);
++
++	cfg = (void *)pkt + GPR_HDR_SIZE + APM_CMD_HDR_SIZE;
++	cfg->param_data.module_instance_id = VCPM_MODULE_INSTANCE_ID;
++	cfg->param_data.param_id = VCPM_PARAM_ID_VSID;
++	cfg->param_data.param_size = sizeof(cfg->vsid);
++	cfg->param_data.error_code = 0;
++	cfg->vsid = vsid;
++
++	return q6apm_send_cmd_sync(apm, pkt, 0);
++}
++EXPORT_SYMBOL_GPL(audioreach_vcpm_set_vsid);
++
+ int audioreach_send_cmd_sync(struct device *dev, gpr_device_t *gdev,
+ 			     struct gpr_ibasic_rsp_result_t *result, struct mutex *cmd_lock,
+ 			     gpr_port_t *port, wait_queue_head_t *cmd_wait,
+@@ -1479,9 +1612,24 @@
+ 	case MODULE_ID_PCM_DEC:
+ 	case MODULE_ID_PCM_ENC:
+ 	case MODULE_ID_PCM_CNV:
++		rc = audioreach_pcm_set_media_format(graph, module, cfg);
++		break;
+ 	case MODULE_ID_PLACEHOLDER_DECODER:
+ 	case MODULE_ID_PLACEHOLDER_ENCODER:
+-		rc = audioreach_pcm_set_media_format(graph, module, cfg);
++		if (graph->info && graph->info->is_voice_call)
++			rc = 0;
++		else
++			rc = audioreach_pcm_set_media_format(graph, module, cfg);
++		break;
++	case MODULE_ID_VOICE_RX_SYNC:
++	case MODULE_ID_VOCODER_TX_EP:
++	case MODULE_ID_VOCODER_RX_EP:
++	case MODULE_ID_VOICE_RX_PP:
++	case MODULE_ID_VOICE_RX_PROC:
++	case MODULE_ID_VOICE_TX_PROC:
++	case MODULE_ID_VOICE_TX_VTM:
++	case MODULE_ID_VOICE_RX_OUT:
++		rc = 0;
+ 		break;
+ 	case MODULE_ID_DISPLAY_PORT_SINK:
+ 		rc = audioreach_display_port_set_media_format(graph, module, cfg);
+diff --git a/sound/soc/qcom/qdsp6/audioreach.h b/sound/soc/qcom/qdsp6/audioreach.h
+--- a/sound/soc/qcom/qdsp6/audioreach.h	2026-11-23 15:44:24.000000000 +0800
++++ b/sound/soc/qcom/qdsp6/audioreach.h	2026-12-06 21:12:51.945542688 +0800
+@@ -35,6 +35,41 @@
+ #define MODULE_ID_DISPLAY_PORT_SINK	0x07001069
+ #define MODULE_ID_SPEAKER_PROTECTION	0x070010E2
+ #define MODULE_ID_SPEAKER_PROTECTION_VI	0x070010E3
++
++/* AudioReach Voice Call (VCPM) modules */
++#define MODULE_ID_VOICE_RX_SYNC		0x07001018
++#define MODULE_ID_VOCODER_TX_EP		0x07001056
++#define MODULE_ID_VOCODER_RX_EP		0x07001057
++#define MODULE_ID_VOICE_RX_PP		0x07001074
++#define MODULE_ID_VOICE_RX_PROC		0x07001088
++#define MODULE_ID_VOICE_TX_PROC		0x07001089
++#define MODULE_ID_VOICE_TX_VTM		0x07001095
++#define MODULE_ID_VOICE_RX_OUT		0x07001096
++
++/* Voice Call Processing Manager (VCPM) static module & parameters */
++#define VCPM_MODULE_INSTANCE_ID		0x00000004
++#define VCPM_PARAM_ID_SUBGRAPH_CONFIG	0x08001162
++#define VCPM_PROP_ID_MODULE_INFO	0x080011B2
++#define VCPM_PARAM_ID_VSID		0x080011BC
++
++/* VCPM voice module role tags (TX / RX) */
++#define VCPM_MOD_TYPE_VOICE_ENC		0x08001177
++#define VCPM_MOD_TYPE_VOC_TX_EP		0x08001178
++#define VCPM_MOD_TYPE_VOICE_TX_VTM	0x0800117A
++#define VCPM_MOD_TYPE_VOICE_TX_PROC	0x080011E1
++
++#define VCPM_MOD_TYPE_VOICE_DEC		0x0800117B
++#define VCPM_MOD_TYPE_VOC_RX_EP		0x0800117C
++#define VCPM_MOD_TYPE_VOICE_RX_OUT	0x0800117E
++#define VCPM_MOD_TYPE_VOICE_RX_PROC	0x080011E2
++#define VCPM_MOD_TYPE_VOICE_RX_PP	0x080011E3
++
++/* Standard Qualcomm Voice Session IDs (VSID) for DSDS / VoLTE / VoNR */
++#define AR_VOICE_VSID_SUB1_CS		0x11C05000
++#define AR_VOICE_VSID_SUB2_CS		0x11DC5000
++#define AR_VOICE_VSID_SUB1_VOLTE	0x12006000
++#define AR_VOICE_VSID_SUB2_VOLTE	0x121C6000
++#define AR_VOICE_VSID_DEFAULT		AR_VOICE_VSID_SUB1_VOLTE
+ #define MODULE_ID_OPUS_DEC		0x07001174
+ #define MODULE_ID_AUDIO_IF_SINK		0x0700117C
+ #define MODULE_ID_AUDIO_IF_SOURCE	0x0700117D
+@@ -428,6 +463,31 @@
+ 
+ #define APM_MODULE_PARAM_DATA_SIZE	sizeof(struct apm_module_param_data)
+ 
++struct vcpm_mod_info_entry {
++	uint32_t role_id;
++	uint32_t module_instance_id;
++} __packed;
++
++struct vcpm_sg_mod_info_prop {
++	uint32_t prop_id;
++	uint32_t prop_size;
++	uint32_t num_modules;
++	struct vcpm_mod_info_entry entries[];
++} __packed;
++
++struct vcpm_sg_cfg_hdr {
++	struct apm_module_param_data param_data;
++	uint32_t num_sub_graphs;
++	uint32_t sub_graph_id;
++	uint32_t num_props;
++	struct vcpm_sg_mod_info_prop prop;
++} __packed;
++
++struct vcpm_vsid_cfg {
++	struct apm_module_param_data param_data;
++	uint32_t vsid;
++} __packed;
++
+ struct apm_module_param_shared_data  {
+ 	uint32_t param_id;
+ 	uint32_t param_size;
+@@ -886,6 +946,7 @@
+ 	uint32_t num_sub_graphs;
+ 	struct list_head sg_list;
+ 	bool is_push_pull_mode;
++	bool is_voice_call;
+ 	/* DPCM connection from FE Graph to BE graph */
+ 	uint32_t src_mod_inst_id;
+ 	uint32_t src_mod_op_port_id;
+@@ -1042,4 +1103,5 @@
+ int audioreach_map_memory_position_buffer(struct q6apm_graph *graph, unsigned int dir);
+ 
+ int audioreach_shmem_register_event(struct q6apm_graph *graph, int bytes, int num_levels);
++int audioreach_vcpm_set_vsid(struct q6apm *apm, uint32_t vsid);
+ #endif /* __AUDIOREACH_H__ */
+diff --git a/sound/soc/qcom/qdsp6/q6apm.c b/sound/soc/qcom/qdsp6/q6apm.c
+--- a/sound/soc/qcom/qdsp6/q6apm.c	2026-11-23 15:44:24.000000000 +0800
++++ b/sound/soc/qcom/qdsp6/q6apm.c	2026-12-06 21:12:52.005546828 +0800
+@@ -707,6 +707,31 @@
+ }
+ EXPORT_SYMBOL_GPL(q6apm_is_graph_in_push_pull_mode);
+ 
++bool q6apm_is_graph_voice_call(struct q6apm_graph *graph)
++{
++	return graph && graph->info && graph->info->is_voice_call;
++}
++EXPORT_SYMBOL_GPL(q6apm_is_graph_voice_call);
++
++bool q6apm_is_graph_voice_call_from_id(struct device *dev, unsigned int graph_id)
++{
++	struct q6apm *apm = dev_get_drvdata(dev->parent);
++	struct audioreach_graph_info *info;
++
++	info = idr_find(&apm->graph_info_idr, graph_id);
++	return info ? info->is_voice_call : false;
++}
++EXPORT_SYMBOL_GPL(q6apm_is_graph_voice_call_from_id);
++
++int q6apm_set_voice_vsid(struct q6apm_graph *graph, uint32_t vsid)
++{
++	if (!graph || !graph->apm)
++		return -EINVAL;
++
++	return audioreach_vcpm_set_vsid(graph->apm, vsid);
++}
++EXPORT_SYMBOL_GPL(q6apm_set_voice_vsid);
++
+ static int q6apm_graph_get_module_iid(struct q6apm_graph *graph, uint32_t mid)
+ {
+ 	struct audioreach_module *module;
+@@ -867,10 +892,70 @@
+ 
+ #define APM_AUDIO_DRV_NAME "q6apm-audio"
+ 
++static const uint32_t q6apm_voice_vsid_values[] = {
++	AR_VOICE_VSID_SUB1_CS,
++	AR_VOICE_VSID_SUB2_CS,
++	AR_VOICE_VSID_SUB1_VOLTE,
++	AR_VOICE_VSID_SUB2_VOLTE,
++};
++
++static const char * const q6apm_voice_vsid_texts[] = {
++	"Voice1",
++	"Voice2",
++	"VoLTE1",
++	"VoLTE2",
++};
++
++static SOC_ENUM_SINGLE_EXT_DECL(q6apm_voice_vsid_enum, q6apm_voice_vsid_texts);
++
++static int q6apm_voice_vsid_get(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct q6apm *apm = dev_get_drvdata(c->dev);
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(q6apm_voice_vsid_values); i++) {
++		if (apm->voice_vsid == q6apm_voice_vsid_values[i]) {
++			ucontrol->value.enumerated.item[0] = i;
++			return 0;
++		}
++	}
++
++	ucontrol->value.enumerated.item[0] = 2; /* VoLTE1 default */
++	return 0;
++}
++
++static int q6apm_voice_vsid_put(struct snd_kcontrol *kcontrol,
++				struct snd_ctl_elem_value *ucontrol)
++{
++	struct snd_soc_component *c = snd_kcontrol_chip(kcontrol);
++	struct q6apm *apm = dev_get_drvdata(c->dev);
++	unsigned int idx = ucontrol->value.enumerated.item[0];
++	uint32_t vsid;
++
++	if (idx >= ARRAY_SIZE(q6apm_voice_vsid_values))
++		return -EINVAL;
++
++	vsid = q6apm_voice_vsid_values[idx];
++	if (apm->voice_vsid == vsid)
++		return 0;
++
++	apm->voice_vsid = vsid;
++	return 1;
++}
++
++static const struct snd_kcontrol_new q6apm_audio_controls[] = {
++	SOC_ENUM_EXT("Voice Call VSID", q6apm_voice_vsid_enum,
++		     q6apm_voice_vsid_get, q6apm_voice_vsid_put),
++};
++
+ static const struct snd_soc_component_driver q6apm_audio_component = {
+ 	.name		= APM_AUDIO_DRV_NAME,
+ 	.probe		= q6apm_audio_probe,
+ 	.remove		= q6apm_audio_remove,
++	.controls	= q6apm_audio_controls,
++	.num_controls	= ARRAY_SIZE(q6apm_audio_controls),
+ 	.remove_order   = SND_SOC_COMP_ORDER_LAST,
+ };
+ 
+@@ -887,6 +972,7 @@
+ 	mutex_init(&apm->lock);
+ 	apm->dev = dev;
+ 	apm->gdev = gdev;
++	apm->voice_vsid = AR_VOICE_VSID_DEFAULT;
+ 	init_waitqueue_head(&apm->wait);
+ 
+ 	INIT_LIST_HEAD(&apm->widget_list);
+diff --git a/sound/soc/qcom/qdsp6/q6apm-dai.c b/sound/soc/qcom/qdsp6/q6apm-dai.c
+--- a/sound/soc/qcom/qdsp6/q6apm-dai.c	2026-11-23 15:44:24.000000000 +0800
++++ b/sound/soc/qcom/qdsp6/q6apm-dai.c	2026-12-06 21:12:14.707973991 +0800
+@@ -239,11 +239,42 @@
+ 	if (prtd->state) {
+ 		/* clear the previous setup if any  */
+ 		q6apm_graph_stop(prtd->graph);
+-		q6apm_free_fragments(prtd->graph, substream->stream);
++		if (!q6apm_is_graph_voice_call(prtd->graph))
++			q6apm_free_fragments(prtd->graph, substream->stream);
+ 	}
+ 
+ 	prtd->last_pos_index = 0;
+ 	prtd->pcm_count = snd_pcm_lib_period_bytes(substream);
++	if (q6apm_is_graph_voice_call(prtd->graph)) {
++		ret = q6apm_graph_media_format_pcm(prtd->graph, &cfg);
++		if (ret < 0) {
++			dev_err(dev, "%s: Voice CMD Format block failed %d\n", __func__, ret);
++			return ret;
++		}
++
++		ret = q6apm_set_voice_vsid(prtd->graph, prtd->graph->apm->voice_vsid);
++		if (ret < 0) {
++			dev_err(dev, "Failed to set VCPM Voice VSID 0x%x: %d\n",
++				prtd->graph->apm->voice_vsid, ret);
++			return ret;
++		}
++
++		ret = q6apm_graph_prepare(prtd->graph);
++		if (ret) {
++			dev_err(dev, "Failed to prepare Voice Graph %d\n", ret);
++			return ret;
++		}
++
++		ret = q6apm_graph_start(prtd->graph);
++		if (ret) {
++			dev_err(dev, "Failed to start Voice Graph %d\n", ret);
++			return ret;
++		}
++
++		prtd->state = Q6APM_STREAM_RUNNING;
++		return 0;
++	}
++
+ 	if (q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
+ 		if (prtd->pcm_size != prtd->push_pull_size) {
+ 			ret = q6apm_push_pull_config(prtd->graph, prtd->phys, prtd->pos_phys,
+@@ -317,7 +348,8 @@
+ 	struct q6apm_dai_rtd *prtd = runtime->private_data;
+ 	int i, ret = 0, avail_periods;
+ 
+-	if (q6apm_is_graph_in_push_pull_mode(prtd->graph))
++	if (q6apm_is_graph_in_push_pull_mode(prtd->graph) ||
++	    q6apm_is_graph_voice_call(prtd->graph))
+ 		return 0;
+ 
+ 	if (substream->stream == SNDRV_PCM_STREAM_PLAYBACK) {
+@@ -401,6 +433,9 @@
+ 	else if (substream->stream == SNDRV_PCM_STREAM_CAPTURE)
+ 		runtime->hw = q6apm_dai_hardware_capture;
+ 
++	if (q6apm_is_graph_voice_call(prtd->graph))
++		runtime->hw.channels_min = 1;
++
+ 	/* Ensure that buffer size is a multiple of period size */
+ 	ret = snd_pcm_hw_constraint_integer(runtime, SNDRV_PCM_HW_PARAM_PERIODS);
+ 	if (ret < 0) {
+@@ -437,6 +472,9 @@
+ 	else
+ 		prtd->phys = substream->dma_buffer.addr | (pdata->sid << 32);
+ 
++	if (q6apm_is_graph_voice_call(prtd->graph))
++		return 0;
++
+ 	if (q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
+ 		void *pos_buffer;
+ 
+@@ -461,7 +499,8 @@
+ 	if (prtd->state) {
+ 		/* only stop graph that is started */
+ 		q6apm_graph_stop(prtd->graph);
+-		q6apm_free_fragments(prtd->graph, substream->stream);
++		if (!q6apm_is_graph_voice_call(prtd->graph))
++			q6apm_free_fragments(prtd->graph, substream->stream);
+ 	}
+ 
+ 	q6apm_graph_close(prtd->graph);
+@@ -479,6 +518,9 @@
+ 	struct q6apm_dai_rtd *prtd = runtime->private_data;
+ 	snd_pcm_uframes_t ptr;
+ 
++	if (q6apm_is_graph_voice_call(prtd->graph))
++		return 0;
++
+ 	if (q6apm_is_graph_in_push_pull_mode(prtd->graph)) {
+ 		int retries = 10;
+ 		uint32_t index, fc1, fc2;
+@@ -607,9 +649,11 @@
+ 		if (ret)
+ 			return ret;
+ 
+-		ret = q6apm_dai_memory_map(component, substream, graph_id, is_push_pull);
+-		if (ret)
+-			return ret;
++		if (!q6apm_is_graph_voice_call_from_id(component->dev, graph_id)) {
++			ret = q6apm_dai_memory_map(component, substream, graph_id, is_push_pull);
++			if (ret)
++				return ret;
++		}
+ 	}
+ 
+ 	return 0;
+@@ -631,6 +675,8 @@
+ 		return;
+ 
+ 	graph_id = cpu_dai->driver->id;
++	if (q6apm_is_graph_voice_call_from_id(component->dev, graph_id))
++		return;
+ 	q6apm_unmap_memory_fixed_region(component->dev, graph_id);
+ 
+ 	if (q6apm_is_graph_in_push_pull_mode_from_id(component->dev, graph_id, substream->stream))
+diff --git a/sound/soc/qcom/qdsp6/q6apm.h b/sound/soc/qcom/qdsp6/q6apm.h
+--- a/sound/soc/qcom/qdsp6/q6apm.h	2026-11-23 15:44:24.000000000 +0800
++++ b/sound/soc/qcom/qdsp6/q6apm.h	2026-12-06 21:11:32.209044267 +0800
+@@ -61,6 +61,7 @@
+ 	struct mutex cmd_lock;
+ 	struct mutex lock;
+ 	uint32_t state;
++	uint32_t voice_vsid;
+ 
+ 	struct list_head widget_list;
+ 	struct idr graph_idr;
+@@ -162,6 +163,9 @@
+ int q6apm_get_hw_pointer(struct q6apm_graph *graph, int dir);
+ bool q6apm_is_graph_in_push_pull_mode(struct q6apm_graph *graph);
+ bool q6apm_is_graph_in_push_pull_mode_from_id(struct device *dev, unsigned int graph_id, int dir);
++bool q6apm_is_graph_voice_call(struct q6apm_graph *graph);
++bool q6apm_is_graph_voice_call_from_id(struct device *dev, unsigned int graph_id);
++int q6apm_set_voice_vsid(struct q6apm_graph *graph, uint32_t vsid);
+ int q6apm_push_pull_config(struct q6apm_graph *graph, phys_addr_t bphys,
+ 			   phys_addr_t pphys, uint32_t size);
+ 
+diff --git a/sound/soc/qcom/qdsp6/topology.c b/sound/soc/qcom/qdsp6/topology.c
+--- a/sound/soc/qcom/qdsp6/topology.c	2026-11-23 15:44:24.000000000 +0800
++++ b/sound/soc/qcom/qdsp6/topology.c	2026-12-06 21:11:57.979820560 +0800
+@@ -69,6 +69,8 @@
+ 	list_add_tail(&sg->node, &info->sg_list);
+ 	sg->info = info;
+ 	info->num_sub_graphs++;
++	if (sg->scenario_id == APM_SUB_GRAPH_SID_AUDIO_VOICE_CALL)
++		info->is_voice_call = true;
+ }
+ 
+ static struct audioreach_sub_graph *audioreach_tplg_alloc_sub_graph(struct q6apm *apm,
+@@ -933,6 +935,15 @@
+ 	case MODULE_ID_DISPLAY_PORT_SINK:
+ 		audioreach_widget_dp_module_load(mod, mod_array);
+ 		break;
++	case MODULE_ID_VOICE_RX_SYNC:
++	case MODULE_ID_VOCODER_TX_EP:
++	case MODULE_ID_VOCODER_RX_EP:
++	case MODULE_ID_VOICE_RX_PP:
++	case MODULE_ID_VOICE_RX_PROC:
++	case MODULE_ID_VOICE_TX_PROC:
++	case MODULE_ID_VOICE_TX_VTM:
++	case MODULE_ID_VOICE_RX_OUT:
++		break;
+ 	default:
+ 		return -EINVAL;
+ 	}

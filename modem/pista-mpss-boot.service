@@ -1,0 +1,29 @@
+[Unit]
+Description=Start Realme GT7 Pro SM8750 MPSS Modem for ModemManager
+After=rmtfs.service tqftpserv.service
+Wants=rmtfs.service tqftpserv.service
+Before=ModemManager.service pista-imsd.service pista-voiced.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c '\
+    modprobe -q ipa || true; \
+    modprobe -q rmnet || true; \
+    if [ -w /sys/class/remoteproc/remoteproc0/recovery ]; then \
+        echo disabled > /sys/class/remoteproc/remoteproc0/recovery || true; \
+    fi; \
+    if [ -r /sys/class/remoteproc/remoteproc0/state ]; then \
+        st=$(cat /sys/class/remoteproc/remoteproc0/state); \
+        if [ "$st" != "running" ]; then \
+            echo start > /sys/class/remoteproc/remoteproc0/state; \
+        fi; \
+    fi; \
+    for i in $(seq 1 30); do \
+        [ -d /sys/class/net/rmnet_ipa0 ] && break; \
+        sleep 0.5; \
+    done; \
+    ip link set rmnet_ipa0 up 2>/dev/null || true'
+
+[Install]
+WantedBy=multi-user.target

@@ -28,7 +28,7 @@ All features listed below as working have been verified on real Realme GT7 Pro h
 | **IR Blaster** | QUPv3 `spi5` (`gpio53` MOSI) + PM8550 `L9B` (`2.504V`) + `ir-spi` | Working | Raw 38 kHz LIRC transmitter at `/dev/lirc0` + touch-friendly GTK3 GUI [`ir/pista-remote.py`](ir/pista-remote.py) preloaded with verified Xiaomi TV / Mi Box codes & Flipper-IRDB `.ir` import; verified on real Xiaomi TV |
 | **Sensors (ADSP SSC)** | `fastrpc` (`/dev/fastrpc-adsp-secure`) + patched `hexagonrpcd` + `libssc` + `iio-sensor-proxy` | Working | Live **Accelerometer** (`BMI26x`), **Proximity** (`TCS3720`), **Magnetometer** (`AK09919`), and **Compass / Rotation Vector** (`rotv`) streaming via ADSP SSC & `iio-sensor-proxy` (`monitor-sensor` + KDE Plasma 6 auto-rotate); requires user's own device sensor registry/configs staged read-only from `persist`/`vendor_a`/`odm_a`/`dsp_a` |
 | **NPU (Hexagon V79 CDSP)** | `remoteproc_cdsp` (`qcom,sm8650-cdsp-pas`) + `nsp_noc` + `fastrpc` (`/dev/fastrpc-cdsp`) | Working | Hexagon **V79** (`0x8c79`), **6× 128-byte HVX** vector engines, **8 MiB VTCM** SRAM, 9 SMMU compute context banks, and **Unsigned PD** compute verified end-to-end via DMA-BUF (`fastrpc_shell_unsigned_3`); requires user's own device-signed `cdsp.mbn`/`cdsp_dtb.mbn` + `dsp_a/cdsp/` |
-| **5G Modem (MPSS + IPA v5.5)** | `remoteproc_mpss` (`qcom,sm8750-mpss-pas`) + SM8750 **IPA v5.5** (`qcom,sm8750-ipa`, `rmnet_ipa0` + `rmnet.ko` QMAPv5) + EFS-safe `rmtfs` sandbox + `tqftpserv` | Working | **5G NR SA (`n78` 100 MHz)** & **4G LTE** live network registration, **dual physical USIM slots**, and end-to-end **cellular IPv4 data** (`ping` @ **28.8 ms** RTT + multi-MB HTTP download with QMAPv5 hardware aggregation & checksum offload, 0 errors/drops) verified alongside active Wi-Fi 7 (`wlan0`), ADSP, and CDSP. Uses RAM-only EFS/NV sandbox (`/var/lib/pista-rmtfs`, never touches UFS EFS/NV). *Notes:* `modem/pista-cellular.py` handles clean DPM/WDA/WDS QMAPv5 bringup (upstream `ModemManager 1.24.2` has a DSDS dual-active-slot false SIM-swap quirk); QMI LOC service (`16 v2`) is online (`standalone` / engine lock unlocked), while SM8750 GNSS event registration remains WIP. |
+| **5G Modem (MPSS + IPA v5.5 + ModemManager + DSDS & Voice)** | `remoteproc_mpss` + SM8750 **IPA v5.5** (in-kernel QMI auto-DPM + `DEVTYPE=wwan`) + `ModemManager` + `pista-imsd` (VoLTE/VoNR) + `pista-voiced` (AudioReach VCPM) | Working (Voice / MM handoff pending live test) | **5G NR SA (`n78` 100 MHz)** & **4G LTE** live data (**28.8 ms** RTT, QMAPv5 HW aggregation & checksum offload) and **dual physical USIM slots** verified in RAM-only EFS/NV sandbox (`/var/lib/pista-rmtfs`, never writes UFS). Upstream IPA driver adds in-kernel QMI DPM embedded port auto-open (`ipa.auto_dpm=1`) and `DEVTYPE=wwan` for native **ModemManager** takeover alongside `77-mm-pista-qcom-soc.rules`, `pista-mpss-boot.service`, and `ModemManager-qmi-dsds-hotswap.patch` (fixing MM 1.24.x DSDS false SIM-swap). Includes AudioReach VCPM voice kernel driver (`patches/0013`), voice topology (`MultiMedia4/5`), UCM2 `VoiceCall.conf`, `pista-imsd`, `pista-voiced`, and 3-tab Dual-SIM/Dialer GUI (offline build & unit tests passing; awaiting live call verification). |
 | **Camera (All 4 Sensors + Dual Closed-Loop AF + Computational ISP)** | SM8750 **CAMSS** (`csid-980`, `vfe-gen4`, CSIPHY v2.3.0 D-PHY 4-lane & **native C-PHY 3-trio**) + `camcc` + `cambistmclkcc` + `cci0`/`cci1` + PM8010M/N + **Sony IMX906** (50MP Main Wide, C-PHY) + **AK7377** AF VCM, **Sony IMX882 / LYT-600** (50MP 3× Periscope Telephoto, C-PHY) + **AK7316** AF VCM, **Sony IMX355** (8MP Ultrawide, D-PHY), **Sony IMX471** (16MP Front, D-PHY) | Working | All 4 sensors verified live via `v4l2-ctl`, **`libcamera v0.7.2` + Adreno 830 GPU SoftISP** with **per-sensor calibrated tuning YAMLs** (`BlackLevel` + multi-CCT 3×3 CCMs on all 4 sensors @ **30 fps** rear / **58 fps** front), PipeWire (`libspa-0.2-libcamera`), and 4-lens touch-friendly GTK3 camera app [`camera/pista-camera`](camera/pista-camera) featuring **factory EEPROM-calibrated closed-loop autofocus** (~0.6s pipelined BAF-style CDAF/CAF + Tap-to-Focus + MF slider) and a full **computational photography ISP** ([`camera/pista_photo_isp.py`](camera/pista_photo_isp.py): **3f/6f MFNR** burst denoise with FFT alignment & motion rejection, **3-EV bracketing Laplacian Pyramid Mertens HDR**, **per-unit factory 17×13 EEPROM LSC**, **Local Tone Mapping + Filmic S-curve**, **YCbCr chroma denoise + halo-free multi-scale ASF**, and full smartphone EXIF). Zero proprietary firmware required. |
 | **Thermal (Official `24600` Horae)** | `qcom-spmi-adc5-gen3` + `qcom-spmi-adc-tm5-gen3` + `pista-thermald` | Working | 6 PMK8550/PM8550 board thermistors (`xo-therm`, `sys-therm-2/4/5/6/7`), kernel safety trips (`gpuss0..7` 5-step `96/100/104/107/112°C`, CPU `95.5°C`, `sys-therm-2` `55/58°C`), and userspace Horae shell-temp daemon [`thermal/pista-thermald`](thermal/pista-thermald) + [`thermal/pista-thermalctl`](thermal/pista-thermalctl) supporting `balanced`, **`gt`** *(default)*, and `bench` profiles |
 | **Haptics / NFC** | PMIH0108 HV-Haptics, NXP NFC | WIP | Not yet enabled |
@@ -48,8 +48,8 @@ All features listed below as working have been verified on real Realme GT7 Pro h
 ├── sound/
 │   └── soc/codecs/tfa9874.c                                   # Dual NXP TFA9873/TFA9874 Class-D speaker amp driver
 ├── audio/
-│   ├── topology/Realme-pista.m4                               # AudioReach Secondary MI2S (SD1) + TX3 WCD9395 topology source
-│   └── ucm2/Qualcomm/sm8750/pista/{Realme-pista,HiFi}.conf    # ALSA UCM2 profile (Speakers + Dual Mic) for PipeWire / KDE Plasma 6
+│   ├── topology/{Realme-pista,subgraph-voice-rx,subgraph-voice-tx}.m4  # AudioReach HiFi + VCPM voice call (MultiMedia4/5) topology sources
+│   └── ucm2/Qualcomm/sm8750/pista/{Realme-pista,HiFi,VoiceCall}.conf   # ALSA UCM2 profiles (Speakers, Dual Mic, Earpiece/Speakerphone Voice Call)
 ├── bluetooth/
 │   ├── pista-bt-bdaddr.sh                                     # Deterministic persistent BDADDR helper (from /etc/machine-id)
 │   ├── pista-bt-bdaddr.service                                # Systemd oneshot unit for automatic public-addr config
@@ -65,11 +65,16 @@ All features listed below as working have been verified on real Realme GT7 Pro h
 │   └── iio-sensor-proxy-override.conf                         # Systemd drop-in ordering iio-sensor-proxy after hexagonrpcd
 ├── modem/
 │   ├── rmtfs-override.conf                                    # EFS-safe RAM-only sandboxed rmtfs systemd drop-in (never writes UFS EFS)
-│   ├── pista-cellular.py                                      # QRTR/QMI DPM+WDA+WDS QMAPv5 cellular daemon & CLI for rmnet_ipa0
-│   ├── pista-cellular-gui.py                                  # Touch-friendly GTK3 5G/4G cellular control GUI for KDE Plasma 6
-│   ├── pista-cellular.service                                 # Systemd service unit for background cellular session
-│   ├── pista-cellular.desktop                                 # Desktop launcher ("5G 蜂窝网络")
-│   └── pista-cellular.sudoers                                 # Scoped NOPASSWD sudoers rule for touch-friendly GUI toggling
+│   ├── 77-mm-pista-qcom-soc.rules                             # Udev rules pairing rmnet_ipa0 with ModemManager qcom-soc plugin
+│   ├── pista-mpss-boot.service                                # Systemd oneshot booting MPSS after rmtfs/tqftpserv & before ModemManager
+│   ├── ModemManager-override.conf                             # Systemd ordering drop-in for ModemManager & MPSS/QRTR
+│   ├── ModemManager-qmi-dsds-hotswap.patch                    # Upstream ModemManager 1.24.x fix for DSDS dual-active false SIM-swap
+│   ├── pista_qmi.py                                           # Shared pure-Python QRTR/QMI library (UIM DSDS, WDS/NAS/VOICE/IMSA/IMSS/IMSDCM)
+│   ├── pista-imsd.{py,service}                                # 81voltd-compatible Dual-SIM VoLTE/VoNR IMSDCM (QRTR service 770) daemon
+│   ├── pista-voiced.{py,service}                              # Unified ModemManager + QMI voice controller & AudioReach VCPM audio router
+│   ├── pista-cellular.py                                      # ModemManager-first + QMI-fallback Dual-SIM 5G/4G daemon & CLI
+│   ├── pista-cellular-gui.py                                  # Touch-friendly 3-tab GTK3 GUI (Dual-SIM & 5G / Voice Dialer / Settings)
+│   ├── pista-cellular.{service,desktop,sudoers}               # Systemd unit, desktop launcher, and scoped NOPASSWD sudoers rules
 ├── camera/
 │   ├── pista-camera                                           # Touch-friendly GTK3 + GStreamer libcamera Camera App (4 lenses + AF + MFNR/HDR modes)
 │   ├── pista_photo_isp.py                                     # Computational photography ISP (MFNR, 3-EV Mertens HDR, 17x13 LSC, LTM, ANR/ASF, EXIF)
@@ -90,7 +95,8 @@ All features listed below as working have been verified on real Realme GT7 Pro h
 │   ├── 0009-net-ipa-add-sm8750-ipa-v5.5-and-qmi-smem-tlv-support.patch
 │   ├── 0010-media-camss-add-sm8750-camera-camcc-pinctrl-and-imx471-support.patch
 │   ├── 0011-media-camss-i2c-add-sm8750-cphy-3trio-imx906-and-imx882-support.patch
-│   └── 0012-media-i2c-ak7375-add-ak7377-and-ak7316-vcm-support.patch
+│   ├── 0012-media-i2c-ak7375-add-ak7377-and-ak7316-vcm-support.patch
+│   └── 0013-asoc-qcom-qdsp6-add-audioreach-voice-call-vcpm-support.patch
 ├── boot/
 │   ├── cmdline.txt                                            # UEFI boot kernel command line
 │   ├── init                                                   # Initramfs init (USB NCM + Wi-Fi 7 + iSCSI switch_root)

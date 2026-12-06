@@ -467,10 +467,33 @@ if [ -d "$PISTA_DIR" ]; then
         fi
     fi
 
-    # 5G Modem (RAM-only rmtfs + pista-cellular)
+    # 5G Modem (RAM-only rmtfs + ModemManager takeover + Dual-SIM IMS/Voice + pista-cellular)
     if [ -d "$PISTA_DIR/modem" ]; then
-        mkdir -p /etc/systemd/system/rmtfs.service.d /etc/sudoers.d
+        mkdir -p /etc/systemd/system/rmtfs.service.d \
+                 /etc/systemd/system/ModemManager.service.d \
+                 /etc/sudoers.d /usr/local/lib/pista /usr/local/sbin /usr/local/bin \
+                 /etc/udev/rules.d /usr/share/applications
         install -m 0644 "$PISTA_DIR/modem/rmtfs-override.conf" /etc/systemd/system/rmtfs.service.d/override.conf
+        if [ -f "$PISTA_DIR/modem/ModemManager-override.conf" ]; then
+            install -m 0644 "$PISTA_DIR/modem/ModemManager-override.conf" /etc/systemd/system/ModemManager.service.d/override.conf
+        fi
+        if [ -f "$PISTA_DIR/modem/77-mm-pista-qcom-soc.rules" ]; then
+            install -m 0644 "$PISTA_DIR/modem/77-mm-pista-qcom-soc.rules" /etc/udev/rules.d/77-mm-pista-qcom-soc.rules
+        fi
+        if [ -f "$PISTA_DIR/modem/pista-mpss-boot.service" ]; then
+            install -m 0644 "$PISTA_DIR/modem/pista-mpss-boot.service" /etc/systemd/system/pista-mpss-boot.service
+        fi
+        if [ -f "$PISTA_DIR/modem/pista_qmi.py" ]; then
+            install -m 0644 "$PISTA_DIR/modem/pista_qmi.py" /usr/local/lib/pista/pista_qmi.py
+        fi
+        if [ -f "$PISTA_DIR/modem/pista-imsd.py" ]; then
+            install -m 0755 "$PISTA_DIR/modem/pista-imsd.py" /usr/local/sbin/pista-imsd
+            install -m 0644 "$PISTA_DIR/modem/pista-imsd.service" /etc/systemd/system/pista-imsd.service
+        fi
+        if [ -f "$PISTA_DIR/modem/pista-voiced.py" ]; then
+            install -m 0755 "$PISTA_DIR/modem/pista-voiced.py" /usr/local/bin/pista-voiced
+            install -m 0644 "$PISTA_DIR/modem/pista-voiced.service" /etc/systemd/system/pista-voiced.service
+        fi
         install -m 0755 "$PISTA_DIR/modem/pista-cellular.py" /usr/local/bin/pista-cellular
         install -m 0755 "$PISTA_DIR/modem/pista-cellular-gui.py" /usr/local/bin/pista-cellular-gui
         install -m 0644 "$PISTA_DIR/modem/pista-cellular.service" /etc/systemd/system/pista-cellular.service

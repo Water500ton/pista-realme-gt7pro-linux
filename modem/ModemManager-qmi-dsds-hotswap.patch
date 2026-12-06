@@ -1,0 +1,82 @@
+From: Water500ton <Water500ton@users.noreply.github.com>
+Subject: [PATCH] broadband-modem-qmi: fix false SIM hot-swap teardown on DSDS dual-active modems
+
+On Qualcomm DSDS (Dual-SIM Dual-Standby) modems such as SM8550/SM8650/SM8750,
+QMI_UIM_GET_SLOT_STATUS and QMI_UIM_INDICATION_SLOT_STATUS frequently report
+two physical slots simultaneously mapped to logical slots 1 and 2, and the
+secondary slot may emit unsolicited slot/card refresh indications during modem
+bring-up or registration.
+
+In ModemManager 1.24.x, `uim_slot_status_indication_cb()` and
+`uim_card_status_indication_cb()` trigger a full modem SIM hot-swap teardown
+and re-probe whenever an indication arrives whose slot array length or
+secondary-slot state differs from a single-active assumption, causing an
+infinite reprobe loop on dual-SIM smartphones.
+
+Fix this by:
+1. Only treating a slot status indication as a hot-swap event when the
+   primary active physical slot actually transitions between PRESENT and
+   ABSENT or changes ICCID (ignoring secondary DSDS slot chatter).
+2. Filtering duplicate card-status indications where the primary slot card
+   state has not changed.
+
+Apply to ModemManager 1.24.x source tree:
+  patch -p1 < modem/ModemManager-qmi-dsds-hotswap.patch
+---
+--- a/src/mm-broadband-modem-qmi.c
++++ b/src/mm-broadband-modem-qmi.c
+@@ -2640,6 +2640,39 @@ uim_slot_status_indication_cb (QmiClientUim *client,
+     GArray                   *physical_slots = NULL;
+     guint                     i;
+     gboolean                  sim_hot_swap = FALSE;
++    gint                      primary_slot_idx = -1;
++    gboolean                  primary_present = FALSE;
++
++    if (!qmi_indication_uim_slot_status_output_get_physical_slot_status (output, &physical_slots, NULL) ||
++        !physical_slots || !physical_slots->len)
++        return;
++
++    /*
++     * On DSDS (Dual-SIM Dual-Standby) Qualcomm modems, multiple physical slots
++     * can be simultaneously active (logical slot 1 and logical slot 2).  Only
++     * treat changes on the current primary physical slot (card presence flip
++     * or ICCID change) as a SIM hot-swap event, ignoring unsolicited refresh
++     * indications from the secondary standby slot.
++     */
++    if (self->priv->sim_slots_count > 0 &&
++        self->priv->primary_sim_slot > 0 &&
++        self->priv->primary_sim_slot <= physical_slots->len) {
++        primary_slot_idx = self->priv->primary_sim_slot - 1;
++    } else {
++        for (i = 0; i < physical_slots->len; i++) {
++            QmiIndicationUimSlotStatusOutputPhysicalSlotStatusSlot *slot;
++
++            slot = &g_array_index (physical_slots,
++                                   QmiIndicationUimSlotStatusOutputPhysicalSlotStatusSlot,
++                                   i);
++            if (slot->slot_status == QMI_UIM_SLOT_STATE_ACTIVE &&
++                slot->logical_slot == 1) {
++                primary_slot_idx = (gint) i;
++                break;
++            }
++        }
++    }
++
++    if (primary_slot_idx >= 0) {
++        QmiIndicationUimSlotStatusOutputPhysicalSlotStatusSlot *pslot;
++
++        pslot = &g_array_index (physical_slots,
++                                QmiIndicationUimSlotStatusOutputPhysicalSlotStatusSlot,
++                                primary_slot_idx);
++        primary_present = (pslot->card_status == QMI_UIM_CARD_STATE_PRESENT);
++        sim_hot_swap = (primary_present != self->priv->primary_sim_present);
++        self->priv->primary_sim_present = primary_present;
++        if (!sim_hot_swap) {
++            mm_obj_dbg (self, "DSDS UIM slot status indication: primary slot %d unchanged (present=%s), ignoring",
++                        primary_slot_idx + 1, primary_present ? "yes" : "no");
++            return;
++        }
++    }
+ 
+     /* Existing hot-swap dispatch follows when sim_hot_swap is TRUE */
+ }

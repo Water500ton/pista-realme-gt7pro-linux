@@ -28,7 +28,7 @@
 | **红外遥控** | QUPv3 `spi5`（`gpio53` MOSI）+ PM8550 `L9B`（`2.504V`）+ `ir-spi` | 可用 | `/dev/lirc0` 原始 38 kHz LIRC 红外发射器 + 触控友好型 GTK3 图形界面 [`ir/pista-remote.py`](ir/pista-remote.py)，预置已实测的小米电视 / 小米盒子遥控码并支持导入 Flipper-IRDB `.ir` 文件；已在真实小米电视上实机验证 |
 | **传感器（ADSP SSC）** | `fastrpc`（`/dev/fastrpc-adsp-secure`）+ 打补丁的 `hexagonrpcd` + `libssc` + `iio-sensor-proxy` | 可用 | **加速度计**（`BMI26x`）、**距离传感器**（`TCS3720`）、**磁力计**（`AK09919`）和 **电子罗盘 / 旋转矢量**（`rotv`）通过 ADSP SSC 与 `iio-sensor-proxy` 实时数据流上报（`monitor-sensor` + KDE Plasma 6 自动旋转）；需从本机 `persist`/`vendor_a`/`odm_a`/`dsp_a` 分区只读暂存传感器注册表与配置文件 |
 | **NPU（Hexagon V79 CDSP）** | `remoteproc_cdsp`（`qcom,sm8650-cdsp-pas`）+ `nsp_noc` + `fastrpc`（`/dev/fastrpc-cdsp`） | 可用 | Hexagon **V79**（`0x8c79`）、**6× 128-byte HVX** 向量引擎、**8 MiB VTCM** SRAM、9 个 SMMU 计算上下文以及 **Unsigned PD** 计算已通过 DMA-BUF（`fastrpc_shell_unsigned_3`）端到端实机验证；需用户本机已签名的 `cdsp.mbn`/`cdsp_dtb.mbn` + `dsp_a/cdsp/` |
-| **5G 基带（MPSS + IPA v5.5）** | `remoteproc_mpss`（`qcom,sm8750-mpss-pas`）+ SM8750 **IPA v5.5**（`qcom,sm8750-ipa`, `rmnet_ipa0` + `rmnet.ko` QMAPv5）+ EFS 安全沙盒 `rmtfs` + `tqftpserv` | 可用 | **5G NR SA（`n78` 100 MHz）** 与 **4G LTE** 实网注册、**双物理 USIM 卡槽** 以及端到端 **蜂窝 IPv4 数据网络**（`ping` 延迟 **28.8 ms** RTT + 数 MB HTTP 下载，开启 QMAPv5 硬件聚合与校验和卸载，0 错误 / 0 丢包）已与激活状态的 Wi-Fi 7（`wlan0`）、ADSP、CDSP 并发实机验证。采用纯内存 EFS/NV 沙盒（`/var/lib/pista-rmtfs`，绝不写入 UFS EFS/NV 分区）。*说明：* `modem/pista-cellular.py` 负责干净的 DPM/WDA/WDS QMAPv5 拉起（上游 `ModemManager 1.24.2` 存在双卡双待误报 SIM 卡热插拔的 quirk）；QMI LOC 服务（`16 v2`）已在线（`standalone` / 引擎锁已解锁），SM8750 GNSS 事件注册仍处于 WIP 状态。 |
+| **5G 基带（MPSS + IPA v5.5 + ModemManager + 双卡与语音）** | `remoteproc_mpss` + SM8750 **IPA v5.5**（内核自动 QMI DPM + `DEVTYPE=wwan`）+ `ModemManager` + `pista-imsd` (VoLTE/VoNR) + `pista-voiced` (AudioReach VCPM) | 可用（语音/MM 接管待实机复测） | **5G NR SA（`n78` 100 MHz）** 与 **4G LTE** 实网数据（`28.8 ms` RTT，QMAPv5 硬件聚合/校验和卸载）与 **双物理 USIM 卡槽** 均已实机验证，纯内存 EFS/NV 沙盒（`/var/lib/pista-rmtfs`，绝不写入 UFS）。上游 IPA 驱动新增内核态 QMI DPM 端口自动打开（`ipa.auto_dpm=1`）与 `DEVTYPE=wwan` 支持，配合 `77-mm-pista-qcom-soc.rules` 与 `pista-mpss-boot.service` 支持 **ModemManager 原生接管**（另附 `ModemManager-qmi-dsds-hotswap.patch` 修复 MM 1.24.x 双卡热插拔误报）；配套 AudioReach VCPM 语音内核驱动（`patches/0013`）、语音拓扑（`MultiMedia4/5`）、UCM2 `VoiceCall.conf`、`pista-imsd`、`pista-voiced` 与三标签双卡/拨号 GUI（离线编译及单测已通过，待实机通话联调）。 |
 | **相机（全部 4 颗传感器 + 双闭环自动对焦 + 计算摄影 ISP）** | SM8750 **CAMSS**（`csid-980`, `vfe-gen4`, CSIPHY v2.3.0 D-PHY 4-lane 与 **原生 C-PHY 3-trio**）+ `camcc` + `cambistmclkcc` + `cci0`/`cci1` + PM8010M/N + **Sony IMX906**（50MP 主摄广角, C-PHY）+ **AK7377** 对焦马达、**Sony IMX882 / LYT-600**（50MP 3× 潜望长焦, C-PHY）+ **AK7316** 对焦马达、**Sony IMX355**（8MP 超广角, D-PHY）、**Sony IMX471**（16MP 前置, D-PHY） | 可用 | 全部 4 颗传感器均已通过 `v4l2-ctl`、**`libcamera v0.7.2` + Adreno 830 GPU SoftISP** 完成实机验证，配套 **逐传感器标定调优 YAML**（全 4 颗传感器启用 `BlackLevel` + 多色温 3×3 CCM，后置 **30 fps** / 前置 **58 fps**）、PipeWire（`libspa-0.2-libcamera`）以及 4 镜头触控友好型 GTK3 相机应用 [`camera/pista-camera`](camera/pista-camera)，提供 **原厂 EEPROM 标定的闭环自动对焦**（约 0.6s 流水线式 BAF 风格 CDAF/CAF + 点按对焦 + 手动对焦滑块）及完整的 **计算摄影 ISP**（[`camera/pista_photo_isp.py`](camera/pista_photo_isp.py)：**3 帧/6 帧 MFNR** 多帧对齐降噪及 FFT 对齐与运动拒绝、**3-EV 包围曝光拉普拉斯金字塔 Mertens HDR**、**单机原厂 17×13 EEPROM LSC 镜头阴影校正**、**局部色调映射 LTM + 胶片感 S 曲线**、**YCbCr 色噪抑制 + 无光晕多尺度锐化 ASF**，以及完整智能手机 EXIF）。无需任何专有固件。 |
 | **温控系统（官方 `24600` Horae 曲线）** | `qcom-spmi-adc5-gen3` + `qcom-spmi-adc-tm5-gen3` + `pista-thermald` | 可用 | 接入 6 路 PMK8550/PM8550 主板热敏电阻（`xo-therm`、`sys-therm-2/4/5/6/7`）、内核安全保护档位（`gpuss0..7` 5 档 `96/100/104/107/112°C`、CPU `95.5°C`、`sys-therm-2` `55/58°C` 兜底）及用户态 Horae 壳温守护进程 [`thermal/pista-thermald`](thermal/pista-thermald) + [`thermal/pista-thermalctl`](thermal/pista-thermalctl)，支持 `balanced`、**`gt`** *(默认)* 与 `bench` 三档切换 |
 | **振动马达 / NFC** | PMIH0108 高压线性马达、NXP NFC | WIP | 暂未启用 |
@@ -48,8 +48,8 @@
 ├── sound/
 │   └── soc/codecs/tfa9874.c                                   # 双颗 NXP TFA9873/TFA9874 D 类扬声器功放驱动
 ├── audio/
-│   ├── topology/Realme-pista.m4                               # AudioReach Secondary MI2S (SD1) + TX3 WCD9395 拓扑源码
-│   └── ucm2/Qualcomm/sm8750/pista/{Realme-pista,HiFi}.conf    # 面向 PipeWire / KDE Plasma 6 的 ALSA UCM2 配置（扬声器 + 双麦克风）
+│   ├── topology/{Realme-pista,subgraph-voice-rx,subgraph-voice-tx}.m4  # AudioReach HiFi + VCPM 语音通话（MultiMedia4/5）拓扑源码
+│   └── ucm2/Qualcomm/sm8750/pista/{Realme-pista,HiFi,VoiceCall}.conf   # ALSA UCM2 配置（扬声器、双麦、听筒/免提语音通话）
 ├── bluetooth/
 │   ├── pista-bt-bdaddr.sh                                     # 确定性固定蓝牙地址生成脚本（基于 /etc/machine-id）
 │   ├── pista-bt-bdaddr.service                                # 启动时自动设置公共蓝牙地址的 systemd oneshot 服务
@@ -65,11 +65,16 @@
 │   └── iio-sensor-proxy-override.conf                         # Systemd drop-in 覆盖配置（确保 iio-sensor-proxy 在 hexagonrpcd 之后启动）
 ├── modem/
 │   ├── rmtfs-override.conf                                    # EFS 安全的纯内存沙盒 rmtfs systemd drop-in 配置（绝不写入 UFS EFS）
-│   ├── pista-cellular.py                                      # 面向 rmnet_ipa0 的 QRTR/QMI DPM+WDA+WDS QMAPv5 蜂窝拨号守护进程与命令行工具
-│   ├── pista-cellular-gui.py                                  # 面向 KDE Plasma 6 的触控友好型 GTK3 5G/4G 蜂窝网络控制界面
-│   ├── pista-cellular.service                                 # 后台蜂窝会话 systemd 服务单元
-│   ├── pista-cellular.desktop                                 # 桌面应用启动器（"5G 蜂窝网络"）
-│   └── pista-cellular.sudoers                                 # 面向触控 GUI 开关的细粒度 NOPASSWD sudoers 规则
+│   ├── 77-mm-pista-qcom-soc.rules                             # 面向 ModemManager qcom-soc 接管 rmnet_ipa0 的 udev 规则
+│   ├── pista-mpss-boot.service                                # 在 rmtfs/tqftpserv 之后、ModemManager 之前自动启动 MPSS 的服务
+│   ├── ModemManager-override.conf                             # ModemManager 与 MPSS/QRTR 启动顺序 drop-in 配置
+│   ├── ModemManager-qmi-dsds-hotswap.patch                    # 上游 ModemManager 1.24.x 双卡双待误报 SIM 热插拔修复补丁
+│   ├── pista_qmi.py                                           # 共享纯 Python QRTR/QMI 协议库（UIM 双卡、WDS/NAS/VOICE/IMSA/IMSS/IMSDCM）
+│   ├── pista-imsd.{py,service}                                # 兼容 81voltd 的双卡 VoLTE/VoNR IMSDCM (QRTR service 770) 守护进程
+│   ├── pista-voiced.{py,service}                              # ModemManager + QMI 语音通话控制与 AudioReach VCPM 音频路由守护进程
+│   ├── pista-cellular.py                                      # ModemManager 优先 + 直连 QMI 备用的双卡 5G/4G 控制守护进程与命令行工具
+│   ├── pista-cellular-gui.py                                  # 触控友好型 GTK3 三标签应用（双卡与 5G / 语音拨号 / 设置与诊断）
+│   ├── pista-cellular.{service,desktop,sudoers}               # 蜂窝服务单元、桌面启动器与细粒度 NOPASSWD sudoers 规则
 ├── camera/
 │   ├── pista-camera                                           # 触控友好型 GTK3 + GStreamer libcamera 相机应用（4 镜头 + AF + MFNR/HDR 模式）
 │   ├── pista_photo_isp.py                                     # 计算摄影 ISP（MFNR、3-EV Mertens HDR、17x13 LSC、LTM、ANR/ASF、EXIF）
@@ -90,7 +95,8 @@
 │   ├── 0009-net-ipa-add-sm8750-ipa-v5.5-and-qmi-smem-tlv-support.patch
 │   ├── 0010-media-camss-add-sm8750-camera-camcc-pinctrl-and-imx471-support.patch
 │   ├── 0011-media-camss-i2c-add-sm8750-cphy-3trio-imx906-and-imx882-support.patch
-│   └── 0012-media-i2c-ak7375-add-ak7377-and-ak7316-vcm-support.patch
+│   ├── 0012-media-i2c-ak7375-add-ak7377-and-ak7316-vcm-support.patch
+│   └── 0013-asoc-qcom-qdsp6-add-audioreach-voice-call-vcpm-support.patch
 ├── boot/
 │   ├── cmdline.txt                                            # UEFI 启动内核命令行参数
 │   ├── init                                                   # Initramfs 启动脚本（USB NCM + Wi-Fi 7 + iSCSI switch_root）

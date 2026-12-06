@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# ModemManager & NetworkManager udev rules for Realme GT7 Pro (SM8750 / IPA v5.5)
+# Ensures ModemManager's qcom-soc plugin cleanly pairs qrtr://0 with rmnet_ipa0.
+
+ACTION!="add|change|move|bind", GOTO="mm_pista_qcom_soc_end"
+
+# Tag the SM8750 IPA embedded WWAN netdev so ModemManager qcom-soc adopts it
+SUBSYSTEM=="net", DRIVERS=="ipa", \
+    ENV{ID_MM_DEVICE_PROCESS}="1", \
+    ENV{ID_MM_QCOM_SOC}="1", \
+    ENV{ID_MM_PHYSDEV_UID}="qcom-soc", \
+    ENV{ID_MM_PORT_IGNORE}="0"
+
+# Also match by interface name in case DRIVERS is on parent platform device
+SUBSYSTEM=="net", KERNEL=="rmnet_ipa*", \
+    ENV{ID_MM_DEVICE_PROCESS}="1", \
+    ENV{ID_MM_QCOM_SOC}="1", \
+    ENV{ID_MM_PHYSDEV_UID}="qcom-soc"
+
+# Keep IMS dedicated mux interfaces out of NetworkManager auto-default-routing
+SUBSYSTEM=="net", KERNEL=="rmnet_ims*", ENV{NM_UNMANAGED}="1"
+
+LABEL="mm_pista_qcom_soc_end"

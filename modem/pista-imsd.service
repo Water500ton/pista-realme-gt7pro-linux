@@ -1,0 +1,13 @@
+[Unit]
+Description=Realme GT7 Pro SM8750 QMI IMSDCM & Dual-SIM VoLTE/VoNR Daemon
+After=rmtfs.service tqftpserv.service pista-mpss-boot.service
+Wants=pista-mpss-boot.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/pista-imsd
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
